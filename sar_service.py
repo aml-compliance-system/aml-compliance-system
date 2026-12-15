@@ -8,6 +8,7 @@ it. An investigator must review, edit and explicitly approve the draft.
 
 from __future__ import annotations
 
+from collections import defaultdict  #update
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 import config
@@ -70,6 +71,38 @@ class SARService:
         )
         return self._decorate(draft, validation)
 
+    #update: derive (direction, currency) totals directly from evidence items so `self` transfers
+    # never inherit the wrong currency from upstream row grouping
+    @staticmethod
+    def _reconcile_currency_lines(
+        evidence: Sequence[Dict[str, Any]],
+        fallback_aggregates: Sequence[Dict[str, Any]],
+    ) -> List[Dict[str, Any]]:
+        if not evidence:
+            return [
+                {
+                    "direction": item["direction"],
+                    "currency": item["currency"],
+                    "count": item["count"],
+                    "total": round(float(item["total"] or 0.0), 2),
+                }
+                for item in fallback_aggregates
+            ]
+        buckets: Dict[Tuple[str, str], Dict[str, Any]] = {}
+        for item in evidence:
+            direction = str(item.get("direction") or "unknown")
+            currency = str(item.get("currency") or "Unknown")
+            key = (direction, currency)
+            if key not in buckets:
+                buckets[key] = {"direction": direction, "currency": currency, "count": 0, "total": 0.0}
+            buckets[key]["count"] += 1
+            buckets[key]["total"] = round(buckets[key]["total"] + float(item.get("amount") or 0.0), 2)
+        order = {"in": 0, "out": 1, "self": 2}
+        return sorted(
+            buckets.values(),
+            key=lambda r: (order.get(r["direction"], 9), r["currency"]),
+        )
+
     def _content(
         self,
         *,
@@ -81,19 +114,9 @@ class SARService:
     ) -> Dict[str, Any]:
         account = case["account_id"]
         holder = case.get("holder_name")
-        subject = holder or "Source-record holder name unavailable"
         reason_codes = self._reason_codes(case)
         aggregates = transactions.get("aggregates") or []
         tx_items = transactions.get("items") or []
-        currency_lines = [
-            {
-                "direction": item["direction"],
-                "currency": item["currency"],
-                "count": item["count"],
-                "total": item["total"],
-            }
-            for item in aggregates
-        ]
         evidence = [
             {
                 "transaction_ref": item["transaction_ref"],
@@ -107,6 +130,7 @@ class SARService:
             }
             for item in tx_items
         ]
+        currency_lines = self._reconcile_currency_lines(evidence, aggregates)  #update
         narrative = self._narrative(case, reason_codes, currency_lines, evidence, findings)
         content = {
             "schema": "findetect.sar.v1",
@@ -135,8 +159,7 @@ class SARService:
                     "to": f"{case['graph_date']}T23:59:59",
                 },
                 "transaction_count": transactions.get("total", 0),
-                "currencies": transactions.get("currency_list")
-                or sorted({row["currency"] for row in currency_lines if row.get("currency")}),
+                "currencies": sorted({row["currency"] for row in currency_lines if row.get("currency")}),  #update
                 "aggregates": currency_lines,
             },
             "evidence": evidence,
@@ -360,6 +383,7 @@ class SARService:
                 ["Draft version", draft.get("version")],
                 ["Status", draft.get("status")],
             ],
+            [0.35, 0.65],  #update
         )))
 
         blocks.append(("heading", "Risk Assessment"))
@@ -373,11 +397,13 @@ class SARService:
                 ["Graph penalty", risk.get("graph_penalty")],
                 ["Investigation threshold", (risk.get("thresholds") or {}).get("investigation")],
             ],
+            [0.45, 0.55],  #update
         )))
         blocks.append(("paragraph", "Model components (stored outputs; no per-feature attribution is available):"))
         blocks.append(("table", (
             ["Component", "Score"],
             [[key, value] for key, value in (risk.get("model_scores") or {}).items()],
+            [0.45, 0.55],  #update
         )))
 
         blocks.append(("heading", "Triggered Indicators"))
@@ -391,29 +417,32 @@ class SARService:
         blocks.append(("table", (
             ["Direction", "Currency", "Transactions", "Total (source currency)"],
             [
-                [row.get("direction"), row.get("currency"), row.get("count"), row.get("total")]
+                [row.get("direction"), row.get("currency"), row.get("count"), f"{float(row.get('total') or 0):,.2f}"]
                 for row in activity.get("aggregates") or []
             ],
+            [0.18, 0.24, 0.22, 0.36],  #update
         )))
         blocks.append(("paragraph", "Amounts are not converted across currencies."))
 
         blocks.append(("heading", "Transaction Evidence"))
         evidence = content.get("evidence") or []
         blocks.append(("paragraph", narrative.get("evidence_summary", "")))
+        #update: proportional widths prevent 22-char TX refs from colliding into Timestamp
         blocks.append(("table", (
-            ["Reference", "Timestamp", "Direction", "Counterparty", "Amount", "Currency", "Format"],
+            ["Reference", "Timestamp", "Dir", "Counterparty", "Amount", "Currency", "Format"],
             [
                 [
                     item.get("transaction_ref"),
-                    item.get("timestamp"),
+                    str(item.get("timestamp") or "").replace("T", " "),
                     item.get("direction"),
                     item.get("counterparty"),
-                    item.get("amount"),
+                    f"{float(item.get('amount') or 0):,.2f}",
                     item.get("currency"),
                     item.get("payment_format"),
                 ]
                 for item in evidence[:40]
             ],
+            [0.24, 0.19, 0.07, 0.14, 0.12, 0.12, 0.12],
         )))
         if len(evidence) > 40:
             blocks.append(("paragraph", f"Only the first 40 of {len(evidence)} evidence rows are printed. All references are retained in the draft JSON."))
@@ -429,6 +458,7 @@ class SARService:
                 ["Fan score", graph.get("fan_score")],
                 ["Daily degree", graph.get("daily_degree")],
             ],
+            [0.55, 0.45],  #update
         )))
 
         blocks.append(("heading", "Investigator Findings"))
@@ -457,6 +487,7 @@ class SARService:
                 ["Approved by", draft.get("approved_by")],
                 ["Approved at", draft.get("approved_at")],
             ],
+            [0.35, 0.65],  #update
         )))
         blocks.append(("paragraph", content.get("disclaimer", "")))
 
@@ -472,7 +503,12 @@ class SARService:
         title, subtitle, blocks = self._blocks(draft)
         status = str(draft.get("status") or "DRAFT")
         if fmt == "docx":
-            payload = build_docx(title=title, subtitle=subtitle, status=status, blocks=blocks)
+            #update: strip optional 3rd col_weights tuple for build_docx compatibility
+            docx_blocks = [
+                (kind, (val[0], val[1])) if kind == "table" and len(val) == 3 else (kind, val)
+                for kind, val in blocks
+            ]
+            payload = build_docx(title=title, subtitle=subtitle, status=status, blocks=docx_blocks)
             media = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
             extension = "docx"
         elif fmt == "pdf":
@@ -491,8 +527,10 @@ class SARService:
                 elif kind == "bullets":
                     pdf.bullets(value or [])
                 elif kind == "table":
-                    headers, rows = value
-                    pdf.table(headers, rows)
+                    #update: pass proportional column weights to SimplePDF.table
+                    headers, rows = value[0], value[1]
+                    weights = value[2] if len(value) > 2 else None
+                    pdf.table(headers, rows, col_weights=weights)
                 else:
                     pdf.spacer()
             payload = pdf.render()

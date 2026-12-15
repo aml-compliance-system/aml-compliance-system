@@ -127,19 +127,29 @@ class SimplePDF:
                 self.y -= size * 1.45
         self.y -= 4
 
-    def table(self, headers: Sequence[str], rows: Sequence[Sequence[object]]) -> None:
+    #update: support proportional column widths so wide TX refs & timestamps never collide
+    def table(
+        self,
+        headers: Sequence[str],
+        rows: Sequence[Sequence[object]],
+        col_weights: Optional[Sequence[float]] = None,
+    ) -> None:
         if not headers:
             return
         usable = self.page_width - 2 * self.margin
         columns = len(headers)
-        widths = [usable / columns for _ in range(columns)]
-        row_size = 8.0
-        leading = 10.0
+        if col_weights and len(col_weights) == columns and sum(col_weights) > 0:
+            total_w = float(sum(col_weights))
+            widths = [usable * (float(w) / total_w) for w in col_weights]
+        else:
+            widths = [usable / columns for _ in range(columns)]
+        row_size = 7.5 if columns >= 6 else 8.0
+        leading = 9.5 if columns >= 6 else 10.0
         padding = 3.0
 
         def draw_row(values: Sequence[object], bold: bool = False, shade: bool = False) -> None:
             wrapped = [
-                self.wrap("" if value is None else str(value), row_size, widths[index] - 8, bold)
+                self.wrap("" if value is None else str(value), row_size, max(widths[index] - 6, 12), bold)
                 for index, value in enumerate(values)
             ]
             height = max(len(lines) for lines in wrapped) * leading + 2 * padding
@@ -153,7 +163,7 @@ class SimplePDF:
             for index, lines in enumerate(wrapped):
                 text_y = top - padding - row_size
                 for line in lines:
-                    self._draw(line, x + 4, text_y, row_size, bold=bold)
+                    self._draw(line, x + 3, text_y, row_size, bold=bold)
                     text_y -= leading
                 x += widths[index]
             self.pages[-1].append(
@@ -176,9 +186,10 @@ class SimplePDF:
         for index, commands in enumerate(self.pages, start=1):
             header = []
             if self.status:
+                #update: smaller watermark font & centered coordinates so IN_REVIEW never clips off-page
                 header.append(
-                    "q 0.90 0.90 0.90 rg BT /F2 64 Tf "
-                    f"0.707 0.707 -0.707 0.707 120 380 Tm ({_escape(self.status)}) Tj ET Q"
+                    "q 0.92 0.92 0.92 rg BT /F2 44 Tf "
+                    f"0.707 0.707 -0.707 0.707 145 360 Tm ({_escape(self.status)}) Tj ET Q"
                 )
             header.append(
                 f"BT /F1 8 Tf {self.margin} 28 Td "

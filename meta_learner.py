@@ -15,6 +15,7 @@ import numpy as np
 import pandas as pd
 import xgboost as xgb
 from sklearn.calibration import CalibratedClassifierCV
+from sklearn.model_selection import GroupKFold  #update
 
 import config
 
@@ -30,11 +31,40 @@ _DEVIATION_COLS = [
     "amount_zscore_vs_own", "velocity_vs_own_avg",
 ]
 _GRAPH_COLS = ["hop1_count", "hop2_count", "bidir_count", "fan_score"]
+_EXPECTED_FEATURES = _FEATURE_COLS + _DEVIATION_COLS + _GRAPH_COLS  #update
 
 
-def _build_meta_features(df: pd.DataFrame) -> pd.DataFrame:
-    existing = [c for c in _FEATURE_COLS + _DEVIATION_COLS + _GRAPH_COLS if c in df.columns]
-    return df[existing].fillna(0).copy()
+#update: aggregate across BOTH sender and receiver accounts so pure-receiver mules keep ML scores
+def aggregate_account_day_features(tx_df: pd.DataFrame, date_col: str = "_graph_date") -> pd.DataFrame:
+    agg_cols = _FEATURE_COLS + _DEVIATION_COLS
+    work = tx_df.copy()
+    for col in agg_cols:
+        if col not in work.columns:
+            work[col] = 0.0
+        work[col] = pd.to_numeric(work[col], errors="coerce").fillna(0.0)
+
+    frames = []
+    for acct_col in ["Account", "Account_duplicated_0", "Receiver_Account"]:
+        if acct_col in work.columns:
+            part = work[[date_col, acct_col] + agg_cols].rename(columns={acct_col: "Account"})
+            frames.append(part)
+
+    if not frames:
+        raise ValueError("No valid sender/receiver account columns found in transaction DataFrame.")
+
+    combined = pd.concat(frames, ignore_index=True)
+    return combined.groupby([date_col, "Account"], as_index=False).agg(
+        **{col: (col, "max") for col in agg_cols}
+    )
+
+
+#update: enforce exact feature schema instead of silently dropping missing columns
+def _build_meta_features(df: pd.DataFrame, required_cols: list[str] | None = None) -> pd.DataFrame:
+    cols = required_cols or _EXPECTED_FEATURES
+    missing = [c for c in cols if c not in df.columns]
+    if missing:
+        raise RuntimeError(f"Meta-learner schema mismatch; missing required features: {missing}")
+    return df[cols].apply(pd.to_numeric, errors="coerce").fillna(0.0).copy()
 
 
 # --- 3. Probability correction for negative down-sampling ---
@@ -46,13 +76,14 @@ def correct_for_negative_sampling(p, rate: float) -> np.ndarray:
     return (rate * p) / (rate * p + (1.0 - p))
 
 
-def _load_neg_sample_rate() -> float:
+#update: load full metadata dict including saved training feature contract
+def _load_metadata() -> dict:
     if META_LEARNER_META_PATH.exists():
         try:
-            return float(json.loads(META_LEARNER_META_PATH.read_text())["neg_sample_rate"])
-        except (KeyError, ValueError, json.JSONDecodeError):
-            pass
-    return 1.0  # no metadata -> no correction
+            return json.loads(META_LEARNER_META_PATH.read_text())
+        except (ValueError, json.JSONDecodeError) as exc:
+            raise RuntimeError(f"Corrupted metadata file at {META_LEARNER_META_PATH}") from exc
+    return {"neg_sample_rate": 1.0, "features": _EXPECTED_FEATURES}
 
 
 # --- 4. Inference ---
@@ -60,22 +91,30 @@ def predict_with_meta_learner(df: pd.DataFrame) -> pd.DataFrame:
     if not META_LEARNER_PATH.exists():
         raise FileNotFoundError(f"Model not found at {META_LEARNER_PATH}. Train it first!")
 
+    meta = _load_metadata()  #update
+    required_cols = meta.get("features", _EXPECTED_FEATURES)  #update
     model = joblib.load(META_LEARNER_PATH)
-    X = _build_meta_features(df)
+    X = _build_meta_features(df, required_cols=required_cols)  #update
 
     df = df.copy()
     raw = model.predict_proba(X)[:, 1]
     df["meta_learner_score"] = raw
-    df["meta_learner_score_prob"] = correct_for_negative_sampling(raw, _load_neg_sample_rate())
+    df["meta_learner_score_prob"] = correct_for_negative_sampling(
+        raw, float(meta.get("neg_sample_rate", 1.0))  #update
+    )
     return df
 
 
 # --- 5. Training ---
-def train_meta_learner(scored_df: pd.DataFrame, label_col: str = "Is Laundering",
-                       neg_sample_rate: float = 1.0):
+def train_meta_learner(
+    scored_df: pd.DataFrame,
+    label_col: str = "Is Laundering",
+    group_col: str = "graph_date",  #update
+    neg_sample_rate: float = 1.0,
+):
     print(f"🔧 Training meta-learner on {len(scored_df)} rows...")
 
-    X = _build_meta_features(scored_df)
+    X = _build_meta_features(scored_df, required_cols=_EXPECTED_FEATURES)  #update
     y = scored_df[label_col].astype(int).to_numpy()
 
     n_pos = int(y.sum())
@@ -94,9 +133,16 @@ def train_meta_learner(scored_df: pd.DataFrame, label_col: str = "Is Laundering"
         eval_metric="aucpr", tree_method="hist", random_state=42, n_jobs=-1,
     )
 
-    print("   Wrapping in CalibratedClassifierCV (isotonic, cv=3)...")
-    model = CalibratedClassifierCV(base_model, method="isotonic", cv=3)
-    model.fit(X, y)
+    #update: use GroupKFold across dates when >= 3 distinct days exist to prevent temporal leakage
+    if group_col in scored_df.columns and scored_df[group_col].nunique() >= 3:
+        print("   Wrapping in CalibratedClassifierCV (isotonic, GroupKFold cv=3)...")
+        cv = GroupKFold(n_splits=3)
+        model = CalibratedClassifierCV(base_model, method="isotonic", cv=cv)
+        model.fit(X, y, groups=scored_df[group_col].to_numpy())
+    else:
+        print("   Wrapping in CalibratedClassifierCV (isotonic, cv=3)...")
+        model = CalibratedClassifierCV(base_model, method="isotonic", cv=3)
+        model.fit(X, y)
 
     mean_pred = model.predict_proba(X)[:, 1].mean()
     print(f"   Post-calibration mean prob: {mean_pred:.4f} | "
