@@ -8,8 +8,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import ollama
-import config
-
+from config import FINAL_DATA_DIR, OUTPUT_ROOT, TEMP_ROOT, MODELS_DIR
+import config  
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse

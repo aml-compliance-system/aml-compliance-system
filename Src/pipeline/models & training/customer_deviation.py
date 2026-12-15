@@ -4,28 +4,15 @@ the customer's OWN historical baseline (not peer group).
 
 VECTORIZED REWRITE
 -------------------
-The original version used `.groupby("Account")[...].transform(lambda x: ...)`
-four times. `.transform(lambda ...)` invokes the Python callback ONCE PER
-GROUP -- so runtime scales with the NUMBER OF DISTINCT ACCOUNTS, not just row
-count. With small/medium data this is invisible; once account count crosses
-some threshold, the sheer number of Python-level function calls (each
-spinning up a fresh Series, calling .expanding(), .mean(), .shift()) starts
-to dominate and can look like a cliff rather than a slope. That's the "fine
-at 1M rows, stalls above it" symptom.
-
-This version computes the same features via:
+Computes features in vectorized Cython/NumPy passes without per-group Python
+callbacks so runtime scales linearly with row count rather than distinct
+account count:
   - cumulative sums (cumsum/cumcount) for expanding mean/std -- true O(n),
     single vectorized pass, no per-group Python calls at all.
-  - GroupBy.rolling(...).median() for the median feature -- this IS a
-    vectorized Cython path (unlike .transform(lambda: x.expanding().median())),
-    bounded to a fixed window so cost doesn't grow with full history length.
-  - GroupBy.rank(...) directly (no lambda wrapper) for the percentile feature.
-
-It also flags (see note near the bottom) a pre-existing look-ahead leak in
-the percentile feature: ranking a transaction against its ENTIRE account
-history includes transactions that happen LATER in time. Left behavior-
-compatible with the original for now since fixing it changes what the
-model was trained on -- flagged so you can decide whether to retrain.
+  - GroupBy.rolling(...).median() for the median feature -- vectorized Cython
+    path, bounded to a fixed window so cost doesn't grow with history length.
+  - Cython-backed GroupBy.expanding().rank(pct=True) for strictly causal
+    percentile rank (past + current rows only, zero future leakage).
 """
 import numpy as np
 import pandas as pd
@@ -42,7 +29,7 @@ def add_customer_deviation_features(df: pd.DataFrame) -> pd.DataFrame:
 
     date_col = "Transaction_Date" if "Transaction_Date" in df.columns else "Timestamp"
     df["_dev_date"] = pd.to_datetime(df[date_col], errors="coerce")
-    df = df.sort_values(["Account", "_dev_date"]).reset_index(drop=True)
+    df = df.sort_values(["Account", "_dev_date"], kind="mergesort").reset_index(drop=True)  # update
 
     df["_amount_numeric"] = pd.to_numeric(df["Amount Paid"], errors="coerce").fillna(0.0).clip(lower=0.0)
     df["_amount_sq"] = df["_amount_numeric"] ** 2
@@ -51,7 +38,7 @@ def add_customer_deviation_features(df: pd.DataFrame) -> pd.DataFrame:
     # ------------------------------------------------------------------
     # 1. Expanding mean/std via cumulative sums -- no per-group Python calls
     # ------------------------------------------------------------------
-    acct = df.groupby("Account")
+    acct = df.groupby("Account", sort=False)
     cumsum = acct["_amount_numeric"].cumsum()
     cumsum_sq = acct["_amount_sq"].cumsum()
     cumcount = acct.cumcount() + 1  # count including current row
@@ -74,12 +61,10 @@ def add_customer_deviation_features(df: pd.DataFrame) -> pd.DataFrame:
     ).fillna(0.0).clip(-5, 20).astype("float32")
 
     # ------------------------------------------------------------------
-    # 2. Expanding MEDIAN -- no cumulative-sum shortcut exists for median,
-    #    so use a bounded rolling median via GroupBy.rolling (vectorized,
-    #    Cython-backed; NOT the same cost profile as transform(lambda)).
+    # 2. Expanding MEDIAN -- bounded rolling median via GroupBy.rolling
     # ------------------------------------------------------------------
     rolling_median = (
-        df.groupby("Account")["_amount_numeric"]
+        df.groupby("Account", sort=False)["_amount_numeric"]
         .rolling(window=ROLLING_MEDIAN_WINDOW, min_periods=1)
         .median()
     )
@@ -93,7 +78,6 @@ def add_customer_deviation_features(df: pd.DataFrame) -> pd.DataFrame:
 
     # ------------------------------------------------------------------
     # 3. Velocity: tx count today vs customer's average daily count
-    #    (same cumsum/cumcount trick, applied at the daily-aggregate level)
     # ------------------------------------------------------------------
     daily_counts = (
         df.groupby(["Account", "_dev_date"]).size().reset_index(name="daily_tx_count")
@@ -119,26 +103,22 @@ def add_customer_deviation_features(df: pd.DataFrame) -> pd.DataFrame:
     df["velocity_vs_own_avg"] = df["velocity_vs_own_avg"].fillna(1.0).astype("float32")
 
     # ------------------------------------------------------------------
-    # 4. First-ever transaction flag (already vectorized in the original)
+    # 4. First-ever transaction flag
     # ------------------------------------------------------------------
     df["is_first_transaction"] = (~df.duplicated(subset=["Account"], keep="first")).astype("float32")
 
     # ------------------------------------------------------------------
-    # 5. Amount percentile vs customer's own history
-    #
-    # NOTE -- LOOK-AHEAD LEAK (pre-existing, not introduced by this rewrite):
-    # `.rank(pct=True)` over the whole group ranks each transaction against
-    # ALL of that account's transactions, including ones that happen LATER
-    # in time. That means the feature value for a transaction on day 1 can
-    # depend on a transaction on day 30. Left as-is here for behavioral
-    # compatibility with whatever model was trained on it, but this should
-    # be fixed (rank only against prior transactions) before your next
-    # retrain, or precision/recall you measure in training won't hold up
-    # in true production scoring, where the future obviously isn't visible.
+    # 5. Strictly causal amount percentile vs customer's own history
+    #    update: Cython-backed GroupBy.expanding().rank(pct=True) avoids
+    #    both future look-ahead leakage and O(N^2) Python per-group loops
     # ------------------------------------------------------------------
     df["amount_percentile_vs_own"] = (
-        df.groupby("Account")["_amount_numeric"].rank(pct=True, method="average")
-    ).fillna(0.5).clip(0, 1).astype("float32")
+        df.groupby("Account", sort=False)["_amount_numeric"]
+        .expanding(min_periods=1)
+        .rank(method="average", pct=True)
+        .reset_index(level=0, drop=True)
+        .astype("float32")
+    )  # update
 
     df = df.drop(columns=["_dev_date", "_amount_numeric", "_amount_sq"])
 

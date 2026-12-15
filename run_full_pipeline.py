@@ -8,39 +8,15 @@ from pathlib import Path
 import duckdb
 import pandas as pd
 
+import config  # update: import centralized paths from config.py instead of redefining them
 from LangGraph import app
 
-REPO_ROOT = Path(__file__).resolve().parent
-
-FINAL_DATA_DIR = Path(
-    os.environ.get(
-        "FINDETECT_FINAL_DATA_DIR",
-        REPO_ROOT / "Data" / "processed"
-    )
-).expanduser()
-
-FINAL_GLOB = (FINAL_DATA_DIR / "block_d_numerical_bucket_*.parquet").as_posix()
-
-AUTOENCODER_MODEL_DIR = Path(
-    os.environ.get(
-        "AUTOENCODER_MODEL_DIR",
-        REPO_ROOT / "models" / "autoencoder_final64"
-    )
-).expanduser().resolve()
-
-OUTPUT_ROOT = Path(
-    os.environ.get(
-        "FINDETECT_OUTPUT_DIR",
-        REPO_ROOT / "outputs" / "FINDETECT_Pipeline_Output"
-    )
-).expanduser().resolve()
-
-TEMP_ROOT = Path(
-    os.environ.get(
-        "FINDETECT_TEMP_DIR",
-        REPO_ROOT / ".tmp" / "findetect_daily"
-    )
-).expanduser().resolve()
+# update: bind directly to config.py single source of truth
+FINAL_DATA_DIR = config.FINAL_DATA_DIR  # update
+FINAL_GLOB = Path(config.FINAL_GLOB).as_posix()  # update
+AUTOENCODER_MODEL_DIR = config.AUTOENCODER_MODEL_DIR  # update
+OUTPUT_ROOT = config.OUTPUT_ROOT  # update
+TEMP_ROOT = config.TEMP_ROOT  # update
 
 
 def build_daily_parquet(run_date, input_path=None) -> Path:
@@ -89,6 +65,7 @@ def build_daily_parquet(run_date, input_path=None) -> Path:
         ).fetchall()
     }
 
+    # update: deterministic CASE mapping matching nodes._PAYMENT_FORMAT_MAP exactly
     derived = {
         "hour_of_day":
             """CAST(date_part('hour', CAST("Timestamp" AS TIMESTAMP)) AS FLOAT)""",
@@ -97,7 +74,16 @@ def build_daily_parquet(run_date, input_path=None) -> Path:
         "same_bank":
             """CAST("From Bank" = "To Bank" AS FLOAT)""",
         "payment_format_hash":
-            """CAST(hash("Payment Format") % 10000000 AS FLOAT)""",
+            """CAST(CASE "Payment Format"
+                WHEN 'Reinvestment' THEN 0
+                WHEN 'Cheque' THEN 1
+                WHEN 'Credit Card' THEN 2
+                WHEN 'ACH' THEN 3
+                WHEN 'Cash' THEN 4
+                WHEN 'Wire' THEN 5
+                WHEN 'Bitcoin' THEN 6
+                ELSE -1
+            END AS FLOAT)""",  # update
     }
 
     extra = ",\n".join(
