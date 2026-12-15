@@ -64,8 +64,9 @@ FINDETECT covers both halves.
 - **Customer deviation analysis** — compares each transaction against the customer's own historical behaviour.
 - **Graph context extraction** — up to 3-hop exposure to high-risk seeds, bidirectional flows (layering) and fan-in/fan-out patterns (mule behaviour), with hub shielding for merchants.
 - **Meta-learner fusion** — a trained stacking model learns how to weight the individual signals; includes fusion-weight optimisation and a weighted-average fallback.
-- **Threshold tooling** — `pick_tiers.py` derives investigation, watchlist and tier cutoffs from a tuning window at chosen recall/precision targets; `pick_threshold..py` gives a quick coverage check instead of hard-coded cutoffs.
+- **Threshold tooling** — `src/pipeline/pick_tiers.py` derives investigation, watchlist and tier cutoffs from a tuning window at chosen recall/precision targets instead of hard-coded cutoffs.
 - **Batch processing** — run one file, one day, or all days.
+- **Reproducible feature engineering** — the notebooks that build the model inputs (cleaning/EDA, transaction, graph and Block D features) are included under `Cleaning_and_EDA/` and `feature_engineering/`.
 - **Local analytical storage** — DuckDB + Parquet, no database server to operate.
 
 ### Investigator workspace
@@ -116,6 +117,12 @@ The investigator workspace, shown on a real run of the sample dataset (account/d
 
 *Evidence-grounded draft with an editable narrative, a list of missing information, activity by currency and transaction evidence. A draft moves from draft to review to approval by a human, with PDF and DOCX export. Nothing is filed externally.*
 
+### Settings
+
+![Settings](docs/screenshots/syt.jpeg)
+
+*API connection and optional bearer token (kept in the browser session only), service status (current run, auth mode, investigator, agent model, native tools, policy validation, case limits), a pipeline trigger limited to the data root, and a plain statement of what is and is not available in this release.*
+
 ---
 
 ## Quick Start
@@ -149,7 +156,7 @@ Ollama is optional: without it the assistant returns a deterministic offline evi
 
 ### Detection pipeline
 
-The pipeline is defined in `LangGraph.py` as a directed graph with a parallel fan-out and fan-in.
+The pipeline is defined in `src/pipeline/LangGraph.py` as a directed graph with a parallel fan-out and fan-in.
 
 ```mermaid
 flowchart TD
@@ -177,7 +184,7 @@ flowchart TD
 | **Graph Extraction** | Builds a daily transaction graph and adds context: exposure to high-risk accounts up to **3 hops**, **bidirectional flows** (layering indicator) and **fan-in / fan-out** patterns (money-mule indicator). Very high-degree accounts such as merchants are shielded from false seeding. |
 | **Meta-Learner** | A trained stacking model that fuses the three model scores, graph features and customer-deviation features into one risk score per account per day. If the trained meta-learner is not found, the pipeline falls back to the weighted-average risk score. |
 | **Risk Agent** | Applies the investigation threshold and signal filters, then sorts flagged accounts into `TIER_1_HIGH`, `TIER_2_MEDIUM` and `TIER_3_LOW` queues. |
-| **LLM API** | Builds a structured case for the highest-risk accounts (top 25 per run) and writes deterministic legacy SAR template drafts. The investigator workspace creates new evidence-grounded, versioned drafts for any selected case. The limit of 25 reports is for local hardware; it can be raised on stronger hardware (`MAX_REPORTS` in `nodes.py`). |
+| **LLM API** | Builds a structured case for the highest-risk accounts (top 25 per run) and writes deterministic legacy SAR template drafts. The investigator workspace creates new evidence-grounded, versioned drafts for any selected case. The limit of 25 reports is for local hardware; it can be raised on stronger hardware (`MAX_REPORTS` in `src/pipeline/nodes.py`). |
 | **Report** | Assembles the final results. |
 | **Evaluation** | If ground-truth labels (`Is Laundering`) are present, computes precision, recall and F1 for each model and the Risk Agent. |
 
@@ -215,6 +222,47 @@ Because evidence and workflow state are separate, re-running the pipeline never 
 
 ```
 FINDETECT/
+├── main.py                          # FastAPI app: routers, /ui/ mount, MIME fix, legacy routes
+├── run_full_pipeline.py             # CLI runner (--input file and/or --date YYYY-MM-DD)
+├── run_all_days.py                  # Runs the pipeline across multiple days
+├── agent_cli.py                     # CLI for the evidence tools and the investigator
+├── requirements.txt                 # Python dependencies
+├── AGENTIC_AI.md                    # Agent design, tools, guardrails and fallbacks
+├── LICENSE.circ                     # MIT license text
+├── .gitattributes                   # Git LFS rule for the autoencoder preprocessing package
+│
+├── src/                             # Application code (entry points above add these folders to sys.path)
+│   ├── config.py                    # Central configuration (every value env-overridable)
+│   ├── pipeline/                    # Detection pipeline
+│   │   ├── LangGraph.py             # Pipeline graph definition and compilation
+│   │   ├── AMLPipelineState.py      # Shared pipeline state (merge_dicts reducer)
+│   │   ├── nodes.py                 # Node implementations for each pipeline stage (incl. deterministic SAR template)
+│   │   ├── customer_deviation.py    # Customer behaviour deviation logic
+│   │   ├── meta_learner.py          # Meta-learner model
+│   │   ├── train_meta_learner_fixed.py   # Trains the meta-learner
+│   │   ├── optimize_fusion_weights.py    # Fusion-weight optimiser (imported by the evaluation step)
+│   │   ├── pick_tiers.py            # Derives investigation, watchlist and tier cutoffs from eval_days.parquet
+│   │   └── make_sample.py           # Builds a sample window from the bucketed feature files
+│   ├── agent/
+│   │   ├── agent.py                 # Tool-calling AML investigator (Ollama + offline fallback)
+│   │   └── tools.py                 # Read-only evidence tools used by the LLM
+│   ├── api/                         # FastAPI routers and security
+│   │   ├── api_cases.py             # Runs, cases, transactions, status, timeline, chat, meta
+│   │   ├── api_graph.py             # Bounded graph + path/cycle/shared/component/expand routes
+│   │   ├── api_notes.py             # Notes and findings routes
+│   │   ├── api_sar.py               # SAR draft, review, approval and export routes
+│   │   ├── schemas.py               # Typed request/response models and validation bounds
+│   │   ├── security.py              # Token gate, investigator identity, data-root sandbox, safe filenames
+│   │   └── serve_frontend.py        # Optional standalone UI server with correct JS MIME types
+│   └── services/                    # Business logic behind the API
+│       ├── case_service.py          # Read-only case/transaction/Parquet access and run discovery
+│       ├── graph_service.py         # Bounded graph loading and case graph responses
+│       ├── graph_algorithms.py      # Time-ordered paths/cycles, shared counterparties, components
+│       ├── workflow_store.py        # SQLite case state, notes, SAR versions, append-only audit
+│       ├── sar_service.py           # Evidence-grounded draft, validation, approval, export
+│       ├── docx_writer.py           # Dependency-free DOCX export
+│       └── pdf_writer.py            # Dependency-free PDF export
+│
 ├── frontend/                        # Investigator workspace (no build step)
 │   ├── index.html                   # Case queue
 │   ├── case.html                    # Case overview / transactions / notes / timeline
@@ -223,51 +271,29 @@ FINDETECT/
 │   ├── sar.html                     # SAR drafts, review, approval, export
 │   ├── settings.html                # API connection, run/model status, pipeline trigger
 │   ├── chat.html                    # Legacy link → safe redirect into the workspace
-│   └── assets/                      # app.css + ES modules (api, ui, cases, case, graph, sar, settings)
-├── models/                          # Trained models (autoencoder_final64/ is not committed)
-├── Data/processed/                  # Input Parquet files (not committed)
-├── docs/screenshots/                # UI screenshots used in this README
-├── outputs/                         # Pipeline runs + workflow DB (generated, git-ignored)
+│   └── assets/                      # app.css + ES modules (api, ui, cases, case, graph, graph-render, assistant, sar, settings)
+│
+├── Cleaning_and_EDA/
+│   └── 02_data_cleaning_+_EDA.ipynb          # Data cleaning and exploratory analysis
+├── feature_engineering/             # Notebooks that build the model inputs
+│   ├── Transaction_feature.ipynb             # Transaction-level features
+│   ├── feature_engineering_Graph.ipynb       # Network / graph features
+│   ├── 01_Block_D_Staging.ipynb              # Block D: partitioned staging (64 buckets)
+│   └── 02_Block_D_Numerical_Features.ipynb   # Block D: final numerical features
+│
+├── models/                          # Trained models
+│   ├── final_xgboost_aml_model.json          # XGBoost model
+│   ├── meta_learner_calibrated.pkl / .json   # Trained meta-learner and its sampling rate
+│   └── autoencoder_final64/                  # Autoencoder package (.keras files, metadata, .joblib via Git LFS)
+│
 ├── tests/                           # Backend, real-data, graph, SAR, security and UI-contract tests
+│   ├── conftest.py                  # Shared synthetic-data fixtures (no Ollama needed)
+│   ├── test_*.py                    # See Testing and Verification
 │   └── js/ui.test.mjs               # Frontend unit tests (node:test)
 │
-├── main.py                          # FastAPI app: routers, /ui/ mount, MIME fix, legacy routes
-├── api_cases.py                     # Runs, cases, transactions, status, timeline, chat, meta
-├── api_graph.py                     # Bounded graph + path/cycle/shared/component/expand routes
-├── api_notes.py                     # Notes and findings routes
-├── api_sar.py                       # SAR draft, review, approval and export routes
-├── schemas.py                       # Typed request/response models and validation bounds
-├── security.py                      # Token gate, investigator identity, data-root sandbox, safe filenames
-├── case_service.py                  # Read-only case/transaction/Parquet access and run discovery
-├── graph_service.py                 # Bounded graph loading and case graph responses
-├── graph_algorithms.py              # Time-ordered paths/cycles, shared counterparties, components
-├── workflow_store.py                # SQLite case state, notes, SAR versions, append-only audit
-├── sar_service.py                   # Evidence-grounded draft, validation, approval, export
-├── docx_writer.py / pdf_writer.py   # Dependency-free DOCX/PDF export
-├── serve_frontend.py                # Optional standalone UI server with correct JS MIME types
-│
-├── agent.py                         # Tool-calling AML investigator (Ollama + offline fallback)
-├── agent_cli.py                     # CLI for the evidence tools and the investigator
-├── tools.py                         # Read-only evidence tools used by the LLM
-├── config.py                        # Central configuration (every value env-overridable)
-├── LangGraph.py                     # Pipeline graph definition and compilation
-├── AMLPipelineState.py              # Shared pipeline state (merge_dicts reducer)
-├── nodes.py                         # Node implementations for each pipeline stage
-├── customer_deviation.py            # Customer behaviour deviation logic
-├── meta_learner.py                  # Meta-learner model
-├── LLM.py                           # Deterministic legacy SAR template
-├── run_full_pipeline.py             # CLI runner (--input file and/or --date YYYY-MM-DD)
-├── run_all_days.py                  # Runs the pipeline across multiple days
-├── train_meta_learner_fixed.py      # Trains the meta-learner
-├── optimize_fusion_weights.py       # Optimises the fusion weights
-├── tune_weights.py                  # Weight sweep helper
-├── pick_threshold..py               # Quick coverage check: share of account/days above fixed base_risk cutoffs
-├── pick_tiers.py                    # Derives investigation, watchlist and tier cutoffs from eval_days.parquet
-├── make_sample.py                   # Generates sample data
-├── requirements.txt                 # Python dependencies
-├── AGENTIC_AI.md                    # Agent design, tools, guardrails and fallbacks
-├── LICENSE.circ                     # MIT license text
-└── README.md
+├── docs/screenshots/                # UI screenshots used in this README
+├── Data/processed/                  # Input Parquet files (not committed)
+└── outputs/                         # Pipeline runs + workflow DB (generated, git-ignored)
 ```
 
 ---
@@ -278,14 +304,16 @@ FINDETECT/
 - The packages in `requirements.txt`: LangGraph, XGBoost, TensorFlow/Keras, scikit-learn, DuckDB, pyarrow, pandas, FastAPI, Uvicorn, Pydantic and the `ollama` client.
 - **[Ollama](https://ollama.com)** with a pulled model — *optional*. Without it the assistant falls back to a deterministic evidence memo; cases, graph, notes and SAR are unaffected.
 - **Node.js 18+** — optional, only to run the frontend unit tests (`node:test`).
-- No extra dependency is needed for exports: `pdf_writer.py` and `docx_writer.py` are self-contained (no ReportLab / python-docx).
+- **[Git LFS](https://git-lfs.com)** — needed to fetch `models/autoencoder_final64/preprocessing_and_scoring_final64.joblib` (about 72 MB).
+- **Jupyter** — optional, only to re-run the notebooks in `Cleaning_and_EDA/` and `feature_engineering/`.
+- No extra dependency is needed for exports: `src/services/pdf_writer.py` and `src/services/docx_writer.py` are self-contained (no ReportLab / python-docx).
 
 ---
 
 ## Installation
 
 ```bash
-# 1. Clone the repository
+# 1. Clone the repository (install Git LFS first: git lfs install)
 git clone https://github.com/aml-compliance-system/aml-compliance-system.git
 cd aml-compliance-system
 
@@ -302,7 +330,7 @@ ollama pull qwen2.5
 
 ### Dataset and model files
 
-The dataset and the autoencoder package are **not** in the repository.
+The **dataset** is not in the repository.
 
 - Dataset (Google Drive): <https://drive.google.com/drive/u/0/folders/15Jb5T64Ua99DMZWRbz8ptRSEMY2KBLKQ>
 
@@ -312,12 +340,10 @@ The dataset and the autoencoder package are **not** in the repository.
   ```
 
 - Place the feature Parquet files under `Data/processed/` (or point `FINDETECT_FINAL_DATA_DIR` at them).
-- Place the autoencoder package in `models/autoencoder_final64/`:
-  - `autoencoder_final64_fixed.keras`
-  - `preprocessing_and_scoring_final64.joblib`
-  - `metadata_final64.json`
 
-The pipeline stops with a clear error message if the data or the autoencoder package is missing. The XGBoost model and the trained meta-learner **are** committed under `models/`.
+The **trained models are committed** under `models/`: the XGBoost model, the trained meta-learner and the autoencoder package in `models/autoencoder_final64/` (`autoencoder_final64_fixed.keras`, `metadata_final64.json` and `preprocessing_and_scoring_final64.joblib`). The `.joblib` file is stored with **Git LFS** (see `.gitattributes`); if it is only a few bytes long after cloning, run `git lfs pull`.
+
+The pipeline stops with a clear error message if the data or the autoencoder package is missing.
 
 ---
 
@@ -346,17 +372,32 @@ python run_all_days.py
 
 ### 3. Optional utilities
 
+The scripts under `src/` import the shared `config` module, so run them with `src` on the Python path (PowerShell: `$env:PYTHONPATH = "src"`):
+
 ```bash
-python make_sample.py               # generate sample data
-python optimize_fusion_weights.py   # optimise fusion weights
+PYTHONPATH=src python src/pipeline/make_sample.py   # generate a sample window from the bucketed feature files
 ```
+
+`src/pipeline/optimize_fusion_weights.py` is not a standalone script: the evaluation step imports `optimize(df)` from it to tune the fusion weights on a scored dataframe.
+
+### Data preparation (notebooks)
+
+The model inputs are built by notebooks, run in this order. Set the input/output paths at the top of each notebook for your environment.
+
+| Notebook | Purpose |
+|---|---|
+| `Cleaning_and_EDA/02_data_cleaning_+_EDA.ipynb` | Cleans the raw data and explores it after cleaning. |
+| `feature_engineering/Transaction_feature.ipynb` | Transaction-level features. |
+| `feature_engineering/feature_engineering_Graph.ipynb` | Network / graph features, built from one checkpoint and a directed-pair table. |
+| `feature_engineering/01_Block_D_Staging.ipynb` | Partitions the Block B and Block C outputs into 64 buckets (`TOTAL_BUCKETS=64`) and writes the staging datasets. Run first. |
+| `feature_engineering/02_Block_D_Numerical_Features.ipynb` | Builds the final numerical features and writes one `block_d_numerical_bucket_*.parquet` file per bucket — the input the pipeline reads. |
 
 ### 4. Train the meta-learner
 
 The meta-learner is trained on **account/day** rows built with the same aggregation used at inference (maximum of each model score per account per day, plus graph and customer-deviation features).
 
 ```bash
-python train_meta_learner_fixed.py \
+PYTHONPATH=src python src/pipeline/train_meta_learner_fixed.py \
     --train-window <START>:<END> \
     --input-glob "Data/processed/block_d_numerical_bucket_*.parquet" \
     --neg-sample-rate 0.5
@@ -371,7 +412,7 @@ Things to know:
 
 - The trained model is saved to `models/meta_learner_calibrated.pkl`, with its sampling rate in a `.json` file next to it. **Back up the file before retraining** — a new run overwrites it.
 - Graph features (`hop1_count`, `bidir_count`, …) are computed on the sampled transactions, so a lower sampling rate gives a thinner graph in training than at inference.
-- Graph features depend on the seed threshold and the fusion weights in `config.py`. **Retrain the meta-learner whenever you change either.**
+- Graph features depend on the seed threshold and the fusion weights in `src/config.py`. **Retrain the meta-learner whenever you change either.**
 - The scores are not probabilities. Sampling and calibration shift their scale, so choose thresholds from data, not from a fixed number such as 0.5.
 
 ### 5. Choose the alert thresholds
@@ -380,22 +421,24 @@ Things to know:
 2. Derive the cutoffs from that file:
 
    ```bash
-   python pick_tiers.py --recall 0.75 --medium-recall 0.85 \
+   PYTHONPATH=src python src/pipeline/pick_tiers.py --recall 0.75 --medium-recall 0.85 \
        --tier1-precision 0.40 --tier2-precision 0.30
    ```
 
    `--recall` sets the investigation threshold, `--medium-recall` the watchlist threshold, and the two precision targets set the tier cutoffs. `--file` points at a different `eval_days.parquet`; `--min-flagged` ignores tiny top slices.
-3. For a quick sanity check of queue volume, `python pick_threshold..py` prints the share of account/days above a few fixed `base_risk` cutoffs in the latest run. It is a coverage check, not a precision/recall analysis.
-4. Put the chosen values in `config.py` (or set the equivalent environment variables).
-5. Run the pipeline on a **different window** without changing anything, and report those numbers.
+3. Put the chosen values in `src/config.py` (or set the equivalent environment variables).
+4. Run the pipeline on a **different window** without changing anything, and report those numbers.
 
 Choosing thresholds and reporting results on the same window makes results look better than they will be on new data.
-
-> **Note:** the coverage helper is committed as `pick_threshold..py` (double dot). Use the file name as it exists, or rename it locally.
 
 ### 6. Use the pipeline programmatically
 
 ```python
+# run from the repository root; src/ and its sub-folders must be on sys.path
+# (run_full_pipeline.py and main.py already do this)
+import sys
+sys.path[:0] = ["src", "src/pipeline", "src/agent", "src/api", "src/services"]
+
 from LangGraph import app
 
 final_state = app.invoke({"final_parquet_path": "path/to/daily_file.parquet"})
@@ -419,7 +462,7 @@ Open **http://127.0.0.1:8000/ui/**. FastAPI mounts `frontend/` at `/ui/` and reg
 **Optional — separate frontend server:**
 
 ```powershell
-python serve_frontend.py --port 5600
+python src/api/serve_frontend.py --port 5600
 ```
 
 Then open `http://127.0.0.1:5600/`; the UI targets the API on port 8000 (configurable in **Settings**). This is only useful if you want to edit frontend files independently.
@@ -592,7 +635,7 @@ Results are written to `outputs/FINDETECT_Pipeline_Output/<run>/`, where `<run>`
 
 Two files are written outside the run folder:
 
-- `eval_days.parquet` — one row per account/day with score and true label, written to the **project root** when ground truth is available; read by `pick_tiers.py`.
+- `eval_days.parquet` — one row per account/day with score and true label, written to the **project root** when ground truth is available; read by `src/pipeline/pick_tiers.py`.
 - `outputs/workflow/workflow.db` — investigator workflow state (case status, notes, SAR versions, audit).
 
 > If a run folder is moved or `summary.json` loses its `input_parquet` reference, the case queue still loads but transactions, graph and SAR evidence become unavailable (HTTP 503). The API falls back to `FINDETECT_DEFAULT_PARQUET` when it is set and the file exists.
@@ -635,7 +678,7 @@ Of 789,075 account/days, the Risk Agent flagged 26,994 (about 3.4%) and caught 3
 
 ### Choosing an operating point
 
-The numbers above are a **high-recall** setting (about 75% recall). Raising the investigation threshold sends fewer accounts to review and makes each alert more likely to be real, but misses more suspicious accounts. Lowering it does the reverse. Across the configurations tested, precision at a fixed recall level was similar, so the threshold is mainly a choice about review capacity: how many alerts per day your analysts can work through. Use `pick_tiers.py` to see the trade-off on your data, and `pick_threshold..py` for the resulting queue volume.
+The numbers above are a **high-recall** setting (about 75% recall). Raising the investigation threshold sends fewer accounts to review and makes each alert more likely to be real, but misses more suspicious accounts. Lowering it does the reverse. Across the configurations tested, precision at a fixed recall level was similar, so the threshold is mainly a choice about review capacity: how many alerts per day your analysts can work through. Use `src/pipeline/pick_tiers.py` to see the trade-off on your data.
 
 ### Reading these results
 
@@ -664,6 +707,7 @@ node tests/js/ui.test.mjs
 | `test_workflow.py` | SQLite state, note/SAR versioning, approval rules, append-only audit. |
 | `test_sar_service.py` | Draft grounding, missing fields, validation, approval, PDF/DOCX byte-level validity. |
 | `test_tools.py` / `test_agent.py` | Evidence tools, agent loop, guardrails and offline fallback (no Ollama needed). |
+| `conftest.py` | Shared synthetic-data fixtures and `src/` path setup. |
 | `test_frontend_contract.py` | Page shells, asset wiring, absence of placeholder cases, no ground-truth leakage. |
 | `test_real_data.py` | Integration against the newest saved run; **skipped automatically when no run exists**. |
 | `tests/js/ui.test.mjs` | HTML escaping, markdown rendering, formatters, badges, query builder. |
@@ -686,7 +730,7 @@ Browser coverage is headless-Chrome smoke testing plus static page contracts and
 
 ## Configuration
 
-Everything in `config.py` can be overridden with an environment variable; no code edit is required.
+Everything in `src/config.py` can be overridden with an environment variable; no code edit is required.
 
 ### Paths
 
@@ -764,7 +808,7 @@ Because the LLM runs locally, no API key is required. Keep any future secrets in
 
 | Symptom | Cause and fix |
 |---|---|
-| **Blank page: empty sidebar/topbar** | The HTML loaded but its ES modules did not execute. Open `http://127.0.0.1:8000/ui/` (or run `python serve_frontend.py --port 5600`). Never use `python -m http.server`, `file://` or Live Server. Each page prints an explicit "UI scripts did not load" hint after two seconds. |
+| **Blank page: empty sidebar/topbar** | The HTML loaded but its ES modules did not execute. Open `http://127.0.0.1:8000/ui/` (or run `python src/api/serve_frontend.py --port 5600`). Never use `python -m http.server`, `file://` or Live Server. Each page prints an explicit "UI scripts did not load" hint after two seconds. |
 | **Case queue is empty after reload** | No saved run is visible. Run the pipeline once; the queue reads `risk_scores.parquet` from the newest folder under `FINDETECT_OUTPUT_DIR`, not from the in-memory pipeline response. Check `GET /api/runs`. |
 | **`UNKNOWN-CASE` or "No report context loaded"** | An old bookmark/link without a real account/day ID. Open the case from the queue; `chat.html` redirects legacy links safely instead of inventing a case. |
 | **Case loads but transactions/graph return 503** | The run's transactions Parquet is missing or moved. Restore the file referenced by `summary.json → input_parquet`, or set `FINDETECT_DEFAULT_PARQUET` to the correct file. |
