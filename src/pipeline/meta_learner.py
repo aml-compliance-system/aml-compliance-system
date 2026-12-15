@@ -112,7 +112,7 @@ def train_meta_learner(
     group_col: str = "graph_date",  #update
     neg_sample_rate: float = 1.0,
 ):
-    print(f"🔧 Training meta-learner on {len(scored_df)} rows...")
+    print(f"­ƒöº Training meta-learner on {len(scored_df)} rows...")
 
     X = _build_meta_features(scored_df, required_cols=_EXPECTED_FEATURES)  #update
     y = scored_df[label_col].astype(int).to_numpy()
@@ -156,5 +156,5 @@ def train_meta_learner(
         "n_neg": n_neg,
         "features": list(X.columns),
     }, indent=2))
-    print(f"✅ Meta-learner saved to {META_LEARNER_PATH}")
+    print(f"Ô£à Meta-learner saved to {META_LEARNER_PATH}")
     return model

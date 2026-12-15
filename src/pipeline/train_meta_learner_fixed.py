@@ -146,7 +146,7 @@ def main():
     train_meta_learner(training_table, label_col="Is Laundering",
                        neg_sample_rate=args.neg_sample_rate)
 
-    print("\n✅ DONE. Retrained on account/day grain, matching meta_learner_node's inference features.")
+    print("\nÔ£à DONE. Retrained on account/day grain, matching meta_learner_node's inference features.")
     print(f"   Trained on window {start_str} -> {end_str} with neg-sample-rate={args.neg_sample_rate}.")
     print(f"   Make sure this window is NOT the one you evaluate the pipeline against.")
 

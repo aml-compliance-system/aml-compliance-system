@@ -67,7 +67,7 @@ def main():
         f"SELECT COUNT(*) FROM glob('{args.input_glob}')"
     ).fetchone()[0]
     if file_count == 0:
-        print(f"❌ No files matched glob pattern: {args.input_glob}", file=sys.stderr)
+        print(f"ÔØî No files matched glob pattern: {args.input_glob}", file=sys.stderr)
         sys.exit(1)
     print(f"Found {file_count} bucket file(s) matching pattern.")
 
@@ -81,13 +81,13 @@ def main():
     row_count = con.execute(count_query).fetchone()[0]
 
     if row_count == 0:
-        print(f"❌ Window {args.start} -> {args.end} matched 0 rows. Check the date range / column name.",
+        print(f"ÔØî Window {args.start} -> {args.end} matched 0 rows. Check the date range / column name.",
               file=sys.stderr)
         sys.exit(1)
 
     if args.max_rows is not None and row_count > args.max_rows:
         print(
-            f"❌ Window {args.start} -> {args.end} has {row_count:,} rows, "
+            f"ÔØî Window {args.start} -> {args.end} has {row_count:,} rows, "
             f"exceeding --max-rows={args.max_rows:,}.\n"
             f"   Refusing to truncate (that would reintroduce the LIMIT bug). "
             f"Narrow the date window instead.",
@@ -111,9 +111,9 @@ def main():
         f"SELECT COUNT(*) FROM read_parquet('{args.output}')"
     ).fetchone()[0]
 
-    print(f"✅ Done! Wrote {written:,} rows to {args.output}")
+    print(f"Ô£à Done! Wrote {written:,} rows to {args.output}")
     if written != row_count:
-        print(f"⚠️  Warning: written row count ({written:,}) != pre-check count ({row_count:,}).",
+        print(f"ÔÜá´©Å  Warning: written row count ({written:,}) != pre-check count ({row_count:,}).",
               file=sys.stderr)
 
 

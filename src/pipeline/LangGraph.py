@@ -41,22 +41,22 @@ workflow.set_entry_point("preprocess")
 # 3. DEFINE EDGES (Parallel Fan-Out / Fan-In)
 # ============================================================================
 
-# Step 1: Preprocess → Customer Deviation (sequential, must run first)
+# Step 1: Preprocess ÔåÆ Customer Deviation (sequential, must run first)
 workflow.add_edge("preprocess", "customer_deviation")
 
-# Step 2: Customer Deviation → Fan-out to all 3 models + Graph Extraction in parallel
+# Step 2: Customer Deviation ÔåÆ Fan-out to all 3 models + Graph Extraction in parallel
 workflow.add_edge("customer_deviation", "xgb_model")
 workflow.add_edge("customer_deviation", "anomaly_model")
 workflow.add_edge("customer_deviation", "behavioral_model")
 workflow.add_edge("customer_deviation", "graph_extraction")  #update
 
-# Step 3: Fan-in from all 4 parallel branches → Meta-Learner
+# Step 3: Fan-in from all 4 parallel branches ÔåÆ Meta-Learner
 workflow.add_edge("xgb_model", "meta_learner")  #update
 workflow.add_edge("anomaly_model", "meta_learner")  #update
 workflow.add_edge("behavioral_model", "meta_learner")  #update
 workflow.add_edge("graph_extraction", "meta_learner")
 
-# Step 4: Meta-Learner → Risk Agent → LLM API → Evaluation
+# Step 4: Meta-Learner ÔåÆ Risk Agent ÔåÆ LLM API ÔåÆ Evaluation
 workflow.add_edge("meta_learner", "risk_agent")
 workflow.add_edge("risk_agent", "llm_api")
 workflow.add_edge("llm_api", "evaluation")  #update
@@ -67,11 +67,11 @@ workflow.add_edge("evaluation", END)
 # ============================================================================
 app = workflow.compile()
 
-print("✅ AML Pipeline compiled successfully with parallel graph + model execution!")
+print("Ô£à AML Pipeline compiled successfully with parallel graph + model execution!")
 
 
 if __name__ == "__main__":
-    print("🚀 Starting FINDETECT AML Pipeline...")
+    print("­ƒÜÇ Starting FINDETECT AML Pipeline...")
 
     initial_state = {
         "final_parquet_path": "input/final_transactions_10k.parquet"
@@ -100,20 +100,20 @@ if __name__ == "__main__":
         high_risk_sample = df_results[df_results["risk_label"] == "High Risk"]
 
         if not high_risk_sample.empty:
-            print(f"\n🚨 Found {len(high_risk_sample):,} High Risk account/day cases.")
+            print(f"\n­ƒÜ¿ Found {len(high_risk_sample):,} High Risk account/day cases.")
             print("\n--- TOP HIGH-RISK CASES ---")
             print(high_risk_sample.head(10).to_string(index=False))
         else:
-            print("\n✅ No accounts crossed the investigation threshold.")
+            print("\nÔ£à No accounts crossed the investigation threshold.")
             print(df_results.head(10).to_string(index=False))
     else:
-        print("❌ Failed to retrieve risk scores.")
+        print("ÔØî Failed to retrieve risk scores.")
 
     reports = final_state.get("sar_reports", [])
     if reports:
-        print(f"\n📝 Generated {len(reports):,} SAR draft(s).")
+        print(f"\n­ƒôØ Generated {len(reports):,} SAR draft(s).")
         print("\n--- SAMPLE SAR REPORT ---")
         print(reports[0])
         print("-------------------------\n")
     else:
-        print("\n✅ Pipeline finished safely. No account/day cases crossed threshold.")
+        print("\nÔ£à Pipeline finished safely. No account/day cases crossed threshold.")

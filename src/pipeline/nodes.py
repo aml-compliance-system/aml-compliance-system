@@ -18,21 +18,21 @@ def preprocessing_node(state: dict) -> dict:
 
     parquet_path = state.get("final_parquet_path", str(config.DEFAULT_PARQUET_PATH))
     absolute_path = os.path.abspath(parquet_path)
-    print(f"🔍 DEBUG: Looking for file at: {absolute_path}")
+    print(f"­ƒöì DEBUG: Looking for file at: {absolute_path}")
 
     if not os.path.exists(absolute_path):
         error_msg = f"FILE NOT FOUND: The dataset does not exist at {absolute_path}"
-        print(f"❌ {error_msg}")
+        print(f"ÔØî {error_msg}")
         raise FileNotFoundError(error_msg)
 
     try:
         df = pd.read_parquet(absolute_path)
-        print(f"✅ Final dataset loaded: {len(df)} transactions.")
-        print(f"✅ Columns loaded: {len(df.columns)}")
+        print(f"Ô£à Final dataset loaded: {len(df)} transactions.")
+        print(f"Ô£à Columns loaded: {len(df.columns)}")
         return {"final_df": df}
 
     except Exception as e:
-        print(f"❌ ERROR reading Parquet file: {str(e)}")
+        print(f"ÔØî ERROR reading Parquet file: {str(e)}")
         raise e
 
 
@@ -633,7 +633,7 @@ def meta_learner_node(state: dict) -> dict:
             f"mean={account_results['meta_score'].mean():.4f} | max={account_results['meta_score'].max():.4f}"
         )
     except FileNotFoundError as e:
-        print(f"⚠️  {e}")
+        print(f"ÔÜá´©Å  {e}")
         print("   Falling back to base_risk + graph_penalty")
         account_results["meta_score"] = (
             account_results["base_risk"] + account_results["graph_penalty"]
@@ -711,7 +711,7 @@ def risk_agent_node(state: dict) -> dict:
 
     if "base_risk" in flagged_accounts.columns:
         flagged_accounts = flagged_accounts[flagged_accounts["base_risk"] >= 0.05]
-        print(f"Filter 1 (base_risk >= 0.05): {initial_queue_size} → {len(flagged_accounts)}")
+        print(f"Filter 1 (base_risk >= 0.05): {initial_queue_size} ÔåÆ {len(flagged_accounts)}")
 
     if "hop1_count" in flagged_accounts.columns:
         has_anomaly = "anomaly_score" in flagged_accounts.columns
@@ -722,14 +722,14 @@ def risk_agent_node(state: dict) -> dict:
                 (flagged_accounts["anomaly_score"] >= 0.55) |
                 (flagged_accounts["behavioral_score"] >= 0.35)
             ]
-            print(f"Filter 2 (permissive signal check): → {len(flagged_accounts)}")
+            print(f"Filter 2 (permissive signal check): ÔåÆ {len(flagged_accounts)}")
 
     flagged_accounts = flagged_accounts[flagged_accounts["final_risk_score"] >= investigation_threshold]
-    print(f"Filter 3 (final_risk_score >= {investigation_threshold}): → {len(flagged_accounts)}")
+    print(f"Filter 3 (final_risk_score >= {investigation_threshold}): ÔåÆ {len(flagged_accounts)}")
 
     final_queue_size = len(flagged_accounts)
     reduction_pct = ((initial_queue_size - final_queue_size) / initial_queue_size * 100) if initial_queue_size > 0 else 0
-    print(f"Hard Rule Filters: Queue reduced {initial_queue_size} → {final_queue_size} ({reduction_pct:.1f}% reduction)")
+    print(f"Hard Rule Filters: Queue reduced {initial_queue_size} ÔåÆ {final_queue_size} ({reduction_pct:.1f}% reduction)")
 
     flagged_accounts["investigation_tier"] = np.select(
         [
@@ -856,7 +856,7 @@ def llm_api_node(state: dict) -> dict:
     graph_data = state.get("subgraph_data", {})
 
     if not alerts:
-        print("No investigation-level accounts detected — skipping SAR generation.")
+        print("No investigation-level accounts detected ÔÇö skipping SAR generation.")
         return {"sar_reports": []}
 
     exposure_evidence = graph_data.get("exposure_evidence")
@@ -1031,14 +1031,14 @@ def evaluation_node(state: dict) -> dict:
         "score_p99": float(np.quantile(scores, 0.99)) if len(scores) else 0.0,
     }
     print(
-        f"📈 Live Telemetry | scored={live_telemetry['account_days_scored']:,} | "
+        f"­ƒôê Live Telemetry | scored={live_telemetry['account_days_scored']:,} | "
         f"flagged={live_telemetry['account_days_flagged']:,} ({live_telemetry['alert_rate']:.2%}) | "
         f"p50={live_telemetry['score_p50']:.4f} | p99={live_telemetry['score_p99']:.4f}"
     )
 
     true_label_col = "Is Laundering"
     if true_label_col not in val_df.columns:
-        print(f"ℹ️ Ground truth column '{true_label_col}' not found. Skipping supervised metrics.")
+        print(f"Ôä╣´©Å Ground truth column '{true_label_col}' not found. Skipping supervised metrics.")
         return {"evaluation_metrics": {"live_telemetry": live_telemetry}}  #update
 
     print("--- STARTING PIPELINE EVALUATION ---")
@@ -1095,7 +1095,7 @@ def evaluation_node(state: dict) -> dict:
     try:
         evaluated_days.to_parquet(config.REPO_ROOT / "eval_days.parquet")
     except Exception as e:
-        print(f"⚠️ Could not save eval_days.parquet: {e}")
+        print(f"ÔÜá´©Å Could not save eval_days.parquet: {e}")
 
     y_true_days = evaluated_days["is_laundering_day"].astype(int).to_numpy()
     y_pred_days = evaluated_days["investigation_flag"].to_numpy()
@@ -1106,10 +1106,10 @@ def evaluation_node(state: dict) -> dict:
     flagged_days = int(y_pred_days.sum())
     tp_days = int((y_true_days & y_pred_days).sum())
 
-    print(f"\n📊 Summary: Flagged {flagged_days} out of {total_days} Account/Days.")
+    print(f"\n­ƒôè Summary: Flagged {flagged_days} out of {total_days} Account/Days.")
     print(f"   True Positive Days: {tp_days}")
     if flagged_days > 0:
-        print(f"   ✅ Real Account/Day Precision: {tp_days / flagged_days:.4f} ({(tp_days / flagged_days)*100:.1f}%)")
+        print(f"   Ô£à Real Account/Day Precision: {tp_days / flagged_days:.4f} ({(tp_days / flagged_days)*100:.1f}%)")
 
     def to_native(metrics):
         return tuple(float(x) if x is not None else None for x in metrics)

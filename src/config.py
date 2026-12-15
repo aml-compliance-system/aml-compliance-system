@@ -13,7 +13,7 @@ from pathlib import Path
 # ---------------------------------------------------------------
 # Paths
 # ---------------------------------------------------------------
-REPO_ROOT = Path(__file__).resolve().parent
+REPO_ROOT = Path(__file__).resolve().parent.parent
 
 FINAL_DATA_DIR = Path(
     os.environ.get(

@@ -1,6 +1,16 @@
-"""Shared fixtures for the AML agent tests (synthetic data, no Ollama needed)."""
-
 from __future__ import annotations
+"""Shared fixtures for the AML agent tests (synthetic data, no Ollama needed)."""
+import sys
+from pathlib import Path
+
+_ROOT = Path(__file__).resolve().parent
+if _ROOT.name == "tests":
+    _ROOT = _ROOT.parent
+_SRC = _ROOT / "src"
+for _sub in ("", "pipeline", "agent", "api", "services"):
+    _p = str(_SRC / _sub) if _sub else str(_SRC)
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
 import json
 from pathlib import Path
@@ -248,3 +258,4 @@ def synthetic_cases(tmp_path, workflow):
     root = tmp_path / "outputs"
     build_synthetic_run(root)
     return CaseService(workflow, root)
+
