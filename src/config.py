@@ -18,11 +18,12 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 FINAL_DATA_DIR = Path(
     os.environ.get(
         "FINDETECT_FINAL_DATA_DIR",
-        REPO_ROOT / "Data" / "processed" / "FINDETECT_Block_D_Numerical_Final",
+        REPO_ROOT / "data" / "processed" ,
     )
 ).expanduser()
 
 FINAL_GLOB = str(FINAL_DATA_DIR / "block_d_numerical_bucket_*.parquet")
+BATCH_HISTORY_PARQUET = os.environ.get("FINDETECT_BATCH_HISTORY_PARQUET")
 
 OUTPUT_ROOT = Path(
     os.environ.get("FINDETECT_OUTPUT_DIR", REPO_ROOT / "outputs" / "FINDETECT_Pipeline_Output")
@@ -33,11 +34,11 @@ TEMP_ROOT = Path(
 ).expanduser().resolve()
 
 SAMPLE_INPUT_PATH = Path(
-    os.environ.get("FINDETECT_SAMPLE_INPUT", REPO_ROOT / "Data" / "processed" / "block_d_numerical_bucket_000.parquet")
+    os.environ.get("FINDETECT_SAMPLE_INPUT", REPO_ROOT / "data" / "processed" / "block_d_numerical_bucket_000.parquet")
 ).expanduser()
 
 SAMPLE_OUTPUT_PATH = Path(
-    os.environ.get("FINDETECT_SAMPLE_OUTPUT", REPO_ROOT / "Data" / "processed" / "sample_1000k.parquet")
+    os.environ.get("FINDETECT_SAMPLE_OUTPUT", REPO_ROOT / "data" / "processed" / "sample_1000k.parquet")
 ).expanduser()
 
 # update: centralized MODELS_DIR so model artifacts share a single configurable root
@@ -45,19 +46,28 @@ MODELS_DIR = Path(
     os.environ.get("FINDETECT_MODELS_DIR", REPO_ROOT / "models")
 ).expanduser()
 
+REALTIME_MODELS_DIR = Path(os.environ.get("FINDETECT_MODELS_DIR", REPO_ROOT / "src" / "realtime")).expanduser()
+BATCH_MODELS_DIR = Path(os.environ.get("FINDETECT_MODELS_DIR", REPO_ROOT / "src" / "batch" / "models")).expanduser()
+
 XGBOOST_MODEL_PATH = Path(
-    os.environ.get("FINDETECT_XGBOOST_MODEL", MODELS_DIR / "final_xgboost_aml_model.json")  # update
+    os.environ.get("FINDETECT_XGBOOST_MODEL", REALTIME_MODELS_DIR / "final_xgboost_aml_model.json")
 ).expanduser()
 
+REALTIME_HISTORY_DB = Path(
+    os.environ.get("FINDETECT_REALTIME_HISTORY_DB", REPO_ROOT / "outputs" / "realtime_history.db")
+).expanduser().resolve()
+REALTIME_FLAG_SCORE = float(os.environ.get("FINDETECT_REALTIME_FLAG_SCORE", 0.50))
+REALTIME_STOP_SCORE = float(os.environ.get("FINDETECT_REALTIME_STOP_SCORE", 0.95))
+
 AUTOENCODER_MODEL_DIR = Path(
-    os.environ.get("AUTOENCODER_MODEL_DIR", MODELS_DIR / "autoencoder_final64")  # update
+    os.environ.get("AUTOENCODER_MODEL_DIR", BATCH_MODELS_DIR / "autoencoder_final64")
 ).expanduser().resolve()
 
 AUTOENCODER_MODEL_FILE = "autoencoder_final64_fixed.keras"
 AUTOENCODER_BUNDLE_FILE = "preprocessing_and_scoring_final64.joblib"
 
 DEFAULT_PARQUET_PATH = Path(
-    os.environ.get("FINDETECT_DEFAULT_PARQUET", REPO_ROOT / "Data" / "processed" / "prod_sample_oct23_25.parquet")
+    os.environ.get("FINDETECT_DEFAULT_PARQUET", REPO_ROOT / "data" / "processed" / "prod_sample_oct23_25.parquet")
 ).expanduser()
 
 # ---------------------------------------------------------------
@@ -138,7 +148,7 @@ WORKFLOW_DB = Path(
 ).expanduser().resolve()
 
 DATA_ROOT = Path(
-    os.environ.get("FINDETECT_DATA_ROOT", REPO_ROOT / "Data" / "processed")
+    os.environ.get("FINDETECT_DATA_ROOT", REPO_ROOT / "data" / "processed")
 ).expanduser().resolve()
 
 API_TOKEN = os.environ.get("FINDETECT_API_TOKEN", "").strip()

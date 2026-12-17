@@ -5,7 +5,7 @@ _ROOT = Path(__file__).resolve().parent
 if _ROOT.name == "tests":
     _ROOT = _ROOT.parent
 _SRC = _ROOT / "src"
-for _sub in ("", "pipeline", "agent", "api", "services"):
+for _sub in ("", "agent", "api", "services"):
     _p = str(_SRC / _sub) if _sub else str(_SRC)
     if _p not in sys.path:
         sys.path.insert(0, _p)
@@ -15,22 +15,19 @@ import re
 import threading
 from contextlib import asynccontextmanager
 from datetime import datetime
-from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import ollama
-from config import FINAL_DATA_DIR, OUTPUT_ROOT, TEMP_ROOT, MODELS_DIR
 import config  
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
-from LangGraph import app as langgraph_app
 
 # Reuse the exact same input preparation and output saving as the terminal script,
 # so web runs and command-line runs give identical results and files.
-from run_full_pipeline import build_daily_parquet, save_outputs, OUTPUT_ROOT
+from src.batch.runner import build_daily_parquet, run_batch, save_outputs, OUTPUT_ROOT
 
 from agent import AMLInvestigatorAgent
 from tools import (
@@ -187,7 +184,7 @@ def analyze(request: PipelineRequest):
         # Same preparation step as run_full_pipeline.py (adds derived features).
         daily_path = build_daily_parquet(request.date, str(input_path))
 
-        final_state = langgraph_app.invoke({"final_parquet_path": str(daily_path)})
+        final_state = run_batch(daily_path, input_path)
 
         alerts = final_state.get("final_insights", [])
         reports = final_state.get("sar_reports", [])
@@ -215,13 +212,8 @@ def analyze(request: PipelineRequest):
 
         # Bind this run's evidence to the agent. Prefer the saved parquet (keeps
         # memory flat); fall back to the in-memory DataFrame if saving failed.
-        global DATA_STORE
         risk_path = OUTPUT_ROOT / run_label / "risk_scores.parquet"
-        reports_by_account = {
-            alert["Account"]: report
-            for alert, report in zip(alerts, reports)
-            if alert.get("Account")
-        }
+        reports_by_account = {account: case["report"] for account, case in new_cache.items()}
         try:
             if risk_path.is_file():
                 DATA_STORE.register_pipeline_run(

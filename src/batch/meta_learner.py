@@ -8,7 +8,6 @@ meta_learner_score_prob  -> APPROXIMATE real-world probability, corrected
                             for negative down-sampling at training time.
 """
 import json
-from pathlib import Path
 
 import joblib
 import numpy as np
@@ -17,10 +16,10 @@ import xgboost as xgb
 from sklearn.calibration import CalibratedClassifierCV
 from sklearn.model_selection import GroupKFold  #update
 
-import config
+from src import config
 
 # --- 1. Configuration ---
-META_LEARNER_PATH = config.REPO_ROOT / "models" / "meta_learner_calibrated.pkl"
+META_LEARNER_PATH = config.BATCH_MODELS_DIR / "meta_learner_calibrated.pkl"
 META_LEARNER_META_PATH = META_LEARNER_PATH.with_suffix(".json")
 
 
@@ -92,12 +91,16 @@ def predict_with_meta_learner(df: pd.DataFrame) -> pd.DataFrame:
         raise FileNotFoundError(f"Model not found at {META_LEARNER_PATH}. Train it first!")
 
     meta = _load_metadata()  #update
-    required_cols = meta.get("features", _EXPECTED_FEATURES)  #update
-    model = joblib.load(META_LEARNER_PATH)
-    X = _build_meta_features(df, required_cols=required_cols)  #update
+    artifact = joblib.load(META_LEARNER_PATH)
+    model = artifact["model"] if isinstance(artifact, dict) else artifact
+    required_cols = meta.get("features") or meta.get("feature_columns")
+    if isinstance(artifact, dict):
+        required_cols = artifact["feature_columns"]
+    X = _build_meta_features(df, required_cols=required_cols)
 
     df = df.copy()
-    raw = model.predict_proba(X)[:, 1]
+    inputs = X if hasattr(model, "feature_names_in_") else X.to_numpy(dtype=np.float32)
+    raw = model.predict_proba(inputs)[:, 1]
     df["meta_learner_score"] = raw
     df["meta_learner_score_prob"] = correct_for_negative_sampling(
         raw, float(meta.get("neg_sample_rate", 1.0))  #update

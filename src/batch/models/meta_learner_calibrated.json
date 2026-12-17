@@ -1,0 +1,29 @@
+{
+  "neg_sample_rate": 0.1,
+  "n_pos": 92752,
+  "n_neg": 1908515,
+  "features": [
+    "xgb_prob",
+    "anomaly_score",
+    "behavioral_score",
+    "amount_vs_own_mean",
+    "amount_vs_own_median",
+    "amount_zscore_vs_own",
+    "velocity_vs_own_avg",
+    "hop1_count",
+    "hop2_count",
+    "bidir_count",
+    "fan_score",
+    "pass_through_score",
+    "cycle_involvement",
+    "seedless_motif_score"
+  ],
+  "train_date_range": [
+    "2022-10-01",
+    "2022-10-22"
+  ],
+  "history_window_days": 30,
+  "graph_built_before_sampling": true,
+  "git_commit": "4130dc5",
+  "trained_at_utc": "2026-12-16T14:40:03.278065+00:00"
+}

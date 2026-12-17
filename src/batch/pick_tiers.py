@@ -13,7 +13,7 @@ import argparse
 import numpy as np
 import pandas as pd
 
-import config
+from src import config
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--file", default=str(config.REPO_ROOT / "eval_days.parquet"))

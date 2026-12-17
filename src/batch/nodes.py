@@ -1,16 +1,18 @@
+
 import os
 import uuid
 
 import joblib
 import numpy as np
 import pandas as pd
-import tensorflow as tf
 import xgboost as xgb
 
-import config
+from src import config
 from sklearn.metrics import precision_recall_fscore_support, confusion_matrix
-from customer_deviation import add_customer_deviation_features
-from meta_learner import predict_with_meta_learner, aggregate_account_day_features  #update
+from .customer_deviation import add_customer_deviation_features
+from .meta_learner import predict_with_meta_learner, aggregate_account_day_features
+from .graph_patterns import add_graph_patterns
+from src.realtime.xgb_model import PAYMENT_FORMAT_CODES, XGB_FEATURES, load_booster
 
 
 def preprocessing_node(state: dict) -> dict:
@@ -39,34 +41,6 @@ def preprocessing_node(state: dict) -> dict:
 # ---------------------------------------------------------------
 # 2. XGBoost Model Node
 # ---------------------------------------------------------------
-_XGB_FEATURE_COLS = [
-    "Amount Received", "Amount Paid",
-    "sender_out_degree", "sender_in_degree", "sender_unique_counterparties",
-    "receiver_out_degree", "receiver_in_degree", "receiver_unique_counterparties",
-    "sender_receiver_frequency", "bidirectional_relationship",
-    "sender_outgoing_count_so_far_wk", "sender_unique_receivers_so_far_wk",
-    "outgoing_count_24h", "outgoing_sum_24h", "outgoing_count_72h", "outgoing_sum_72h",
-    "sender_total_sent_prev_week", "sender_avg_sent_prev_week", "sender_max_sent_prev_week",
-    "sender_outgoing_count_prev_week", "receiver_total_received_prev_week",
-    "receiver_avg_received_prev_week", "receiver_max_received_prev_week",
-    "receiver_incoming_count_prev_week", "amount_vs_prev_max_diff",
-    "amount_vs_prev_max_ratio", "transaction_frequency_diff", "transaction_frequency_ratio",
-    "hours_since_last_incoming", "outgoing_to_incoming_ratio",
-    "hour_of_day", "currency_mismatch", "same_bank", "payment_format_hash",
-]
-
-#update: fixed lookup map so daily batches never shift category IDs
-_PAYMENT_FORMAT_MAP = {
-    "Reinvestment": 0,
-    "Cheque": 1,
-    "Credit Card": 2,
-    "ACH": 3,
-    "Cash": 4,
-    "Wire": 5,
-    "Bitcoin": 6,
-}
-
-
 def _derive_missing_features(df: pd.DataFrame) -> pd.DataFrame:
     """Compute the small set of derived columns the trained models expect, if absent."""
     if "hour_of_day" not in df.columns:
@@ -91,7 +65,7 @@ def _derive_missing_features(df: pd.DataFrame) -> pd.DataFrame:
     if "payment_format_hash" not in df.columns:
         #update: deterministic map instead of batch-dependent .cat.codes
         df["payment_format_hash"] = (
-            df["Payment Format"].map(_PAYMENT_FORMAT_MAP).fillna(-1).astype(int)
+            df["Payment Format"].map(PAYMENT_FORMAT_CODES).fillna(-1).astype(int)
             if "Payment Format" in df.columns
             else 0
         )
@@ -104,14 +78,10 @@ def run_xgboost_model(state: dict) -> dict:
     try:
         df = _derive_missing_features(state["final_df"].copy())
 
-        if not config.XGBOOST_MODEL_PATH.exists():
-            raise FileNotFoundError(f"XGBoost model not found: {config.XGBOOST_MODEL_PATH}")
+        model = load_booster()
 
-        model = xgb.Booster()
-        model.load_model(str(config.XGBOOST_MODEL_PATH))
-
-        X = df[_XGB_FEATURE_COLS].copy()
-        dmatrix = xgb.DMatrix(X, feature_names=_XGB_FEATURE_COLS)
+        X = df[XGB_FEATURES].copy()
+        dmatrix = xgb.DMatrix(X, feature_names=XGB_FEATURES)
 
         raw_probabilities = np.asarray(model.predict(dmatrix), dtype=np.float32)
 
@@ -139,6 +109,8 @@ def run_xgboost_model(state: dict) -> dict:
 # 3. Anomaly Model Node
 # ---------------------------------------------------------------
 def run_anomaly_model(state: dict) -> dict:
+    import tensorflow as tf
+
     print("--- RUNNING AUTOENCODER ANOMALY DETECTION ---")
 
     try:
@@ -369,10 +341,11 @@ def graph_context_node(state: dict) -> dict:
     )
     account_results = pd.concat([sender_accounts, receiver_accounts], ignore_index=True).drop_duplicates()
 
+    df["_edge_timestamp"] = pd.to_datetime(df.get("Timestamp", df[date_col]), errors="coerce")
     edges = df[df["Account"] != df["Account_duplicated_0"]][
-        ["_graph_date", "Account", "Account_duplicated_0", "_clean_amount", "_currency"]
-    ].copy()
-    edges.columns = ["graph_date", "sender", "receiver", "amount", "currency"]
+        ["_graph_date", "Account", "Account_duplicated_0", "_clean_amount", "_currency", "_edge_timestamp"]
+    ].dropna(subset=["_graph_date", "Account", "Account_duplicated_0"])
+    edges.columns = ["graph_date", "sender", "receiver", "amount", "currency", "timestamp"]
 
     # Unique counterparties in BOTH directions for accurate hub/super-node shielding
     out_peers = edges[["graph_date", "sender", "receiver"]].rename(columns={"sender": "Account", "receiver": "peer"})
@@ -423,6 +396,7 @@ def graph_context_node(state: dict) -> dict:
     account_results["daily_degree"] = account_results["daily_degree"].fillna(1.0)
     account_results["bidir_count"] = account_results["bidir_count"].fillna(0.0)
     account_results["fan_score"] = account_results["fan_score"].fillna(0.0)
+    account_results = add_graph_patterns(account_results, edges)
 
     print(
         f"Structural Graph | nodes={len(account_results)} | "
@@ -740,6 +714,9 @@ def risk_agent_node(state: dict) -> dict:
         default="TIER_3_LOW",
     )
 
+    flagged_accounts["decision"] = np.where(
+        flagged_accounts["investigation_tier"] == "TIER_1_HIGH", "STOP", "FLAG"
+    )
     flagged_accounts["risk_label"] = flagged_accounts["investigation_tier"]
     flagged_accounts = flagged_accounts.sort_values(by="final_risk_score", ascending=False).reset_index(drop=True)
 
@@ -755,11 +732,20 @@ def risk_agent_node(state: dict) -> dict:
 
     results = results.drop(columns=["investigation_flag", "investigation_tier"], errors="ignore")
     results = results.merge(filtered_flags, on=["graph_date", "Account"], how="left")
-    results["investigation_flag"] = results["investigation_flag"].fillna(False).astype(bool)
+    results["investigation_flag"] = results["investigation_flag"].eq(True)
 
     tier_info = flagged_accounts[["graph_date", "Account", "investigation_tier"]].copy()
     results = results.merge(tier_info, on=["graph_date", "Account"], how="left")
     results["investigation_tier"] = results["investigation_tier"].fillna("NOT_FLAGGED")
+
+    results["decision"] = np.select(
+        [
+            results["investigation_tier"] == "TIER_1_HIGH",
+            results["investigation_flag"] | (results["final_risk_score"] >= config.MEDIUM_RISK_THRESHOLD),
+        ],
+        ["STOP", "FLAG"],
+        default="CONTINUE",
+    )
 
     results["risk_label"] = np.select(
         [results["investigation_flag"], results["final_risk_score"] >= config.MEDIUM_RISK_THRESHOLD],
@@ -903,6 +889,14 @@ def llm_api_node(state: dict) -> dict:
                 "code": "RC-GRAPH-1HOP",
                 "description": "Account received funds directly from an original high-risk seed",
             })
+        for feature, code, description in (
+            ("cycle_involvement", "RC-GRAPH-CYCLE", "Account is in a directed transaction cycle"),
+            ("pass_through_score", "RC-GRAPH-PASS-THROUGH", "Outgoing payments match recent receipts in the same currency"),
+            ("fan_score", "RC-GRAPH-FAN", "Account shows both fan-in and fan-out"),
+            ("bidir_count", "RC-GRAPH-BIDIRECTIONAL", "Account has bidirectional payment activity"),
+        ):
+            if alert.get(feature, 0) > 0:
+                reason_codes.append({"code": code, "description": description})
         if not reason_codes:
             reason_codes.append({
                 "code": "RC-RISK-THRESHOLD",
@@ -1021,7 +1015,7 @@ def evaluation_node(state: dict) -> dict:
 
     #update: always emit live daily health telemetry even when ground-truth labels are absent
     scores = pd.to_numeric(account_results["final_risk_score"], errors="coerce").fillna(0.0)
-    flags = account_results["investigation_flag"].fillna(False).astype(bool)
+    flags = account_results["investigation_flag"].eq(True)
     live_telemetry = {
         "account_days_scored": int(len(account_results)),
         "account_days_flagged": int(flags.sum()),
@@ -1132,5 +1126,5 @@ def customer_deviation_node(state: dict) -> dict:
     """Add customer-deviation features to final_df BEFORE models run."""
     print("--- ADDING CUSTOMER DEVIATION FEATURES ---")
     df = state["final_df"].copy()
-    df = add_customer_deviation_features(df)
+    df = add_customer_deviation_features(df, history_source=state.get("history_parquet_path"))
     return {"final_df": df}

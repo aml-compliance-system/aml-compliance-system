@@ -7,7 +7,7 @@ _ROOT = Path(__file__).resolve().parent
 if _ROOT.name == "tests":
     _ROOT = _ROOT.parent
 _SRC = _ROOT / "src"
-for _sub in ("", "pipeline", "agent", "api", "services"):
+for _sub in ("", "agent", "api", "services"):
     _p = str(_SRC / _sub) if _sub else str(_SRC)
     if _p not in sys.path:
         sys.path.insert(0, _p)

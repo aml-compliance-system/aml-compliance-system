@@ -8,14 +8,13 @@ it. An investigator must review, edit and explicitly approve the draft.
 
 from __future__ import annotations
 
-from collections import defaultdict  #update
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import config
 from case_service import CaseService, InvalidCase, RunInfo
 from docx_writer import build_docx
 from pdf_writer import SimplePDF
-from workflow_store import WorkflowStore, WorkflowValidation
+from workflow_store import WorkflowStore
 
 POLICY_VALIDATION = {
     "available": False,

@@ -1,63 +1,22 @@
-import sys
-from pathlib import Path
-
-_ROOT = Path(__file__).resolve().parent
-if _ROOT.name == "tests":
-    _ROOT = _ROOT.parent
-_SRC = _ROOT / "src"
-for _sub in ("", "pipeline", "agent", "api", "services"):
-    _p = str(_SRC / _sub) if _sub else str(_SRC)
-    if _p not in sys.path:
-        sys.path.insert(0, _p)
+"""Process newly available Lakehouse days through the batch pipeline."""
 import json
-import os
 import subprocess
 import sys
+
 import duckdb
 
-from pathlib import Path
-
-# Automatically finds the folder where this script is saved
-REPO_ROOT = Path(__file__).resolve().parent
-
-# Looks inside the local Data folder
-FINAL_DATA_DIR = Path(
-    os.environ.get(
-        "FINDETECT_FINAL_DATA_DIR",
-        REPO_ROOT / "Data" / "processed" / "FINDETECT_Block_D_Numerical_Final"
-    )
-).expanduser()
-
-FINAL_GLOB = str(
-    FINAL_DATA_DIR / "block_d_numerical_bucket_*.parquet"
-)
-
-# Saves outputs locally inside the project folder
-OUTPUT_ROOT = Path(
-    os.environ.get(
-        "FINDETECT_OUTPUT_DIR",
-        REPO_ROOT / "outputs" / "FINDETECT_Pipeline_Output"
-    )
-).expanduser().resolve()
-
-TEMP_ROOT = Path(
-    os.environ.get(
-        "FINDETECT_TEMP_DIR",
-        REPO_ROOT / ".tmp" / "findetect_daily"
-    )
-).expanduser().resolve()
+from src.config import FINAL_GLOB, OUTPUT_ROOT, REPO_ROOT
 
 
 def get_all_dates():
-    con = duckdb.connect()
-    dates_df = con.execute(f"""
-        SELECT DISTINCT
-            CAST("Timestamp" AS DATE) AS run_date
-        FROM read_parquet('{FINAL_GLOB}')
-        ORDER BY run_date
-    """).df()
-    con.close()
-    return [str(d) for d in dates_df["run_date"]]
+    with duckdb.connect() as con:
+        rows = con.execute("""
+            SELECT DISTINCT CAST("Timestamp" AS DATE) AS run_date
+            FROM read_parquet(?)
+            WHERE "Timestamp" IS NOT NULL
+            ORDER BY run_date
+        """, [FINAL_GLOB]).fetchall()
+    return [day.isoformat() for (day,) in rows]
 
 
 def is_completed(run_date):
@@ -72,20 +31,18 @@ def is_completed(run_date):
     try:
         with open(summary_path, "r", encoding="utf-8") as f:
             summary = json.load(f)
-        return summary.get("graph_date") == run_date
+        return summary.get("graph_date") == run_date and "decision_counts" in summary
     except Exception:
         return False
 
 
-def delete_temp(run_date):
-    temp_file = TEMP_ROOT / f"final_{run_date}.parquet"
-    if temp_file.exists():
-        temp_file.unlink()
-        print(f"🧹 Deleted temporary file: {temp_file}")
-
-
 def main():
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="replace")
     dates = get_all_dates()
+    if not dates:
+        print("No transaction dates found.")
+        return
 
     print(f"FINDETECT full run: {len(dates)} day(s)")
     print(f"First date: {dates[0]}")
@@ -103,15 +60,14 @@ def main():
 
         if is_completed(run_date):
             print(f"⏭️ {run_date} already completed — skipping.")
-            delete_temp(run_date)
             continue
 
-        delete_temp(run_date)
 
         result = subprocess.run(
             [
                 sys.executable,
-                "run_full_pipeline.py",
+                "-m",
+                "src.batch.runner",
                 "--date",
                 run_date,
             ],
@@ -127,7 +83,6 @@ def main():
         if not is_completed(run_date):
             raise RuntimeError(f"{run_date} finished but expected output files were not found.")
 
-        delete_temp(run_date)
         completed_now = sum(is_completed(d) for d in dates)
         print(f"\n✅ Progress: {completed_now}/{len(dates)} days complete")
 

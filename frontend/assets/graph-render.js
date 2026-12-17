@@ -3,8 +3,47 @@
 const NS = "http://www.w3.org/2000/svg";
 
 export function renderGraph(container, data, handlers = {}) {
-  const width = 1100;
-  const height = 680;
+  const nodes = data.nodes || [];
+  const edges = data.edges || [];
+  const byId = new Map(nodes.map((node) => [node.id, { ...node }]));
+  const focal = nodes.find((node) => node.is_focal) || nodes[0];
+  const showAllLabels = nodes.length <= 24;
+
+  // Keep each hop on its own ring and leave enough room for adjacent markers.
+  const rings = new Map();
+  nodes.forEach((node) => {
+    const hop = node === focal ? 0 : Math.max(1, Number(node.hop || 1));
+    if (!rings.has(hop)) rings.set(hop, { accounts: [], holders: [] });
+    const ring = rings.get(hop);
+    (node.type === "holder" ? ring.holders : ring.accounts).push(node);
+  });
+
+  const minRadius = (count) => count < 2 ? 0 : 12 / Math.sin(Math.PI / count);
+  let outerRadius = 0;
+  for (const [hop, ring] of [...rings.entries()].sort(([a], [b]) => a - b)) {
+    ring.accountRadius = hop === 0 ? 0 : Math.max(200, outerRadius + 140, minRadius(ring.accounts.length));
+    ring.holderRadius = Math.max(ring.accountRadius + 38, minRadius(ring.holders.length));
+    outerRadius = ring.holders.length ? ring.holderRadius : ring.accountRadius;
+  }
+
+  const width = Math.max(1100, 2 * (outerRadius + 64));
+  const height = Math.max(680, 2 * (outerRadius + 64));
+  const centerX = width / 2;
+  const centerY = height / 2;
+  function placeRing(group, radius) {
+    group.forEach((node, index) => {
+      const angle = (Math.PI * 2 * index) / group.length - Math.PI / 2;
+      const entry = byId.get(node.id);
+      entry.x = centerX + Math.cos(angle) * radius;
+      entry.y = centerY + Math.sin(angle) * radius;
+    });
+  }
+
+  for (const ring of rings.values()) {
+    placeRing(ring.accounts, ring.accountRadius);
+    placeRing(ring.holders, ring.holderRadius);
+  }
+
   container.innerHTML = "";
   const svg = document.createElementNS(NS, "svg");
   svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
@@ -16,41 +55,6 @@ export function renderGraph(container, data, handlers = {}) {
   const viewport = document.createElementNS(NS, "g");
   svg.appendChild(viewport);
   container.appendChild(svg);
-
-  const nodes = data.nodes || [];
-  const edges = data.edges || [];
-  const byId = new Map(nodes.map((node) => [node.id, { ...node }]));
-  const focal = nodes.find((node) => node.is_focal) || nodes[0];
-  const centerX = width / 2;
-  const centerY = height / 2;
-
-  // Group accounts by shortest hop, then lay each ring out radially.
-  const rings = new Map();
-  nodes.forEach((node) => {
-    if (!byId.has(node.id)) return;
-    const key = node.is_focal ? 0 : Math.max(1, Number(node.hop || 1));
-    if (!rings.has(key)) rings.set(key, []);
-    rings.get(key).push(node);
-  });
-  const ringKeys = [...rings.keys()].sort((a, b) => a - b);
-  ringKeys.forEach((hop, ringIndex) => {
-    const group = rings.get(hop).filter((node) => node.type === "account");
-    const holders = rings.get(hop).filter((node) => node.type === "holder");
-    const count = group.length;
-    const radius = hop === 0 ? 0 : 200 + (ringIndex - 1) * 140;
-    group.forEach((node, index) => {
-      const angle = (Math.PI * 2 * index) / Math.max(1, count) - Math.PI / 2;
-      const entry = byId.get(node.id);
-      entry.x = centerX + Math.cos(angle) * radius;
-      entry.y = centerY + Math.sin(angle) * radius;
-    });
-    holders.forEach((node, index) => {
-      const angle = (Math.PI * 2 * index) / Math.max(1, holders.length) - Math.PI / 2;
-      const entry = byId.get(node.id);
-      entry.x = centerX + Math.cos(angle) * (radius + 38);
-      entry.y = centerY + Math.sin(angle) * (radius + 38);
-    });
-  });
 
   const edgeLayer = document.createElementNS(NS, "g");
   const nodeLayer = document.createElementNS(NS, "g");
@@ -104,20 +108,22 @@ export function renderGraph(container, data, handlers = {}) {
       group.appendChild(rect);
     } else {
       const circle = document.createElementNS(NS, "circle");
-      circle.setAttribute("r", node.is_focal ? 14 : node.hop >= 2 ? 7 : 9);
-      circle.setAttribute("fill", node.is_focal ? "#14b8a6" : node.hop >= 2 ? "#64748b" : "#38bdf8");
-      circle.setAttribute("class", `node-circle ${node.is_focal ? "focal" : ""}`);
+      circle.setAttribute("r", node === focal ? 14 : node.hop >= 2 ? 7 : 9);
+      circle.setAttribute("fill", node === focal ? "#14b8a6" : node.hop >= 2 ? "#64748b" : "#38bdf8");
+      circle.setAttribute("class", `node-circle ${node === focal ? "focal" : ""}`);
       group.appendChild(circle);
     }
-    const label = document.createElementNS(NS, "text");
-    label.setAttribute("x", 0);
-    label.setAttribute("y", node.is_focal ? 26 : 18);
-    label.setAttribute("text-anchor", "middle");
-    label.setAttribute("class", "node-label");
-    label.textContent = node.type === "holder" ? (node.label || "holder").slice(0, 26) : node.label;
-    group.appendChild(label);
+    if (showAllLabels || node === focal) {
+      const label = document.createElementNS(NS, "text");
+      label.setAttribute("x", 0);
+      label.setAttribute("y", node === focal ? 26 : 18);
+      label.setAttribute("text-anchor", "middle");
+      label.setAttribute("class", "node-label");
+      label.textContent = node.type === "holder" ? (node.label || "holder").slice(0, 26) : node.label;
+      group.appendChild(label);
+    }
     const title = document.createElementNS(NS, "title");
-    title.textContent = `${node.label}${node.holder_name ? ` · ${node.holder_name}` : ""}${node.is_focal ? " (focus account)" : ""}`;
+    title.textContent = `${node.label}${node.holder_name ? ` · ${node.holder_name}` : ""}${node === focal ? " (focus account)" : ""}`;
     group.appendChild(title);
     group.addEventListener("click", (event) => {
       event.stopPropagation();

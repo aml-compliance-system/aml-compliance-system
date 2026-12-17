@@ -1,0 +1,38 @@
+// Select and run each block separately after the first replay.
+.show table CleanTransactions policy update
+
+.show materialized-views
+
+RawTransactions
+| summarize RawRows = count(), WithPayload = countif(isnotnull(Payload)), LastArrival = max(ingestion_time())
+
+CleanTransactions
+| summarize CleanRows = count(), FirstEvent = min(EventTime), LastEvent = max(EventTime)
+
+UniqueCleanTransactions
+| summarize UniquePayments = count()
+
+// Compare the weighted rollup plus exact boundaries to a direct calculation.
+let payment = toscalar(UniqueCleanTransactions | top 1 by EventTime desc | project pack_all());
+let sender = tostring(payment.SenderAccount);
+let currency = tostring(payment.PaymentCurrency);
+let as_of = todatetime(payment.EventTime) + 1s;
+let history = UniqueCleanTransactions
+    | where SenderAccount == sender and PaymentCurrency == currency
+    | where EventTime >= as_of - 30d and EventTime < as_of
+    | summarize DirectAverage = avg(AmountPaid), DirectCount = count(),
+        DirectRecentNearLimitCount = countif(EventTime >= as_of - 1h and currency == "USD" and AmountPaid >= 9000 and AmountPaid < 10000);
+let exact_velocity = toscalar(UniqueCleanTransactions
+    | where SenderAccount == sender and EventTime > as_of - 60s and EventTime < as_of
+    | count);
+GetAccountBaseline30d(sender, currency, as_of)
+| extend DirectAverage = toscalar(history | project DirectAverage),
+         DirectCount = toscalar(history | project DirectCount),
+         DirectRecentNearLimitCount = toscalar(history | project DirectRecentNearLimitCount)
+| extend Matches = DirectCount > 0 and HistoryCount == DirectCount
+    and RecentNearLimitCount == DirectRecentNearLimitCount
+    and RecentTransferCount == exact_velocity
+    and abs(AverageAmount - DirectAverage) <= max_of(0.000001, abs(DirectAverage) * 0.000000001)
+
+// Run separately after enabling OneLake availability.
+.show table CleanTransactions operations mirroring-statistics

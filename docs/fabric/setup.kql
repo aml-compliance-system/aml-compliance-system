@@ -1,0 +1,82 @@
+// Run each dot command separately, in order, in FindetectRealtimeDB.
+// Create both materialized views before connecting Eventstream.
+
+.create table RawTransactions (Payload:dynamic)
+
+.create-or-alter table RawTransactions ingestion json mapping "RawTransactionsJson" '[{"column":"Payload","Properties":{"Path":"$"}}]'
+
+.create table CleanTransactions (EventId:string, EventTime:datetime, SenderAccount:string, ReceiverAccount:string, FromBank:string, ToBank:string, AmountPaid:real, AmountReceived:real, PaymentCurrency:string, ReceivingCurrency:string, PaymentFormat:string, FeaturesJson:string)
+
+.create table RealtimeDecisions (EventId:string, EventTime:datetime, DecisionTime:datetime, SenderAccount:string, Decision:string, XgbScore:real, AvgAmountPaid30d:real, HistoryCount30d:long, ReasonsJson:string)
+
+.create-or-alter table RealtimeDecisions ingestion json mapping "RealtimeDecisionsJson" '[{"column":"EventId","Properties":{"Path":"$.EventId"}},{"column":"EventTime","Properties":{"Path":"$.EventTime"}},{"column":"DecisionTime","Properties":{"Path":"$.DecisionTime"}},{"column":"SenderAccount","Properties":{"Path":"$.SenderAccount"}},{"column":"Decision","Properties":{"Path":"$.Decision"}},{"column":"XgbScore","Properties":{"Path":"$.XgbScore"}},{"column":"AvgAmountPaid30d","Properties":{"Path":"$.AvgAmountPaid30d"}},{"column":"HistoryCount30d","Properties":{"Path":"$.HistoryCount30d"}},{"column":"ReasonsJson","Properties":{"Path":"$.ReasonsJson"}}]'
+
+.create-or-alter function with (folder="FINDETECT") NormalizeRawTransactions() {
+    let parse_amount = (value:string) {
+        let cleaned = trim(@"\s+", value);
+        iff(cleaned matches regex @"^[+-]?\d{1,3}(,\d{3})+(\.\d+)?$", toreal(replace_string(cleaned, ",", "")), toreal(cleaned))
+    };
+    RawTransactions
+    | project
+        EventId = trim(@"\s+", tostring(Payload.event_id)),
+        EventTime = todatetime(Payload.event_time),
+        SenderAccount = trim(@"\s+", tostring(Payload.sender_account)),
+        ReceiverAccount = trim(@"\s+", tostring(Payload.receiver_account)),
+        FromBank = trim(@"\s+", tostring(Payload.from_bank)),
+        ToBank = trim(@"\s+", tostring(Payload.to_bank)),
+        AmountPaid = parse_amount(tostring(Payload.amount_paid)),
+        AmountReceived = parse_amount(tostring(Payload.amount_received)),
+        PaymentCurrency = toupper(trim(@"\s+", tostring(Payload.payment_currency))),
+        ReceivingCurrency = toupper(trim(@"\s+", tostring(Payload.receiving_currency))),
+        PaymentFormat = trim(@"\s+", tostring(Payload.payment_format)),
+        FeaturesJson = tostring(Payload.features)
+    | extend PaymentCurrency = iff(PaymentCurrency == "US DOLLAR", "USD", PaymentCurrency),
+             ReceivingCurrency = iff(ReceivingCurrency == "US DOLLAR", "USD", ReceivingCurrency)
+    | where isnotempty(EventId) and isnotnull(EventTime)
+        and isnotempty(SenderAccount) and isnotempty(ReceiverAccount)
+        and isnotempty(PaymentCurrency) and isnotempty(ReceivingCurrency)
+        and isfinite(AmountPaid) and isfinite(AmountReceived)
+        and AmountPaid >= 0 and AmountReceived >= 0
+}
+
+.alter table CleanTransactions policy update '[{"IsEnabled":true,"Source":"RawTransactions","Query":"NormalizeRawTransactions()","IsTransactional":true,"PropagateIngestionProperties":false}]'
+
+.create ifnotexists materialized-view UniqueCleanTransactions on table CleanTransactions {
+    CleanTransactions
+    | summarize take_any(*) by EventId
+}
+
+.create ifnotexists materialized-view AccountBaseline30d on materialized-view UniqueCleanTransactions {
+    UniqueCleanTransactions
+    | summarize PaidTotal = sum(AmountPaid), PaymentCount = count()
+        by SenderAccount, PaymentCurrency, Day = bin(EventTime, 1d)
+}
+
+.create-or-alter function with (folder="FINDETECT") GetAccountBaseline30d(SenderId:string, PayCurrency:string, AsOf:datetime) {
+    let history_start = AsOf - 30d;
+    let utc_day_now = startofday(AsOf);
+    let utc_day_start = startofday(history_start);
+    let first_whole_day = iff(history_start == utc_day_start, utc_day_start, utc_day_start + 1d);
+    let normalized_currency = toupper(trim(@"\s+", PayCurrency));
+    let wanted_currency = iff(normalized_currency == "US DOLLAR", "USD", normalized_currency);
+    let whole_days = AccountBaseline30d
+        | where SenderAccount == SenderId and PaymentCurrency == wanted_currency
+        | where Day >= first_whole_day and Day < utc_day_now
+        | summarize Paid = sum(PaidTotal), N = sum(PaymentCount)
+        | extend Recent = long(0);
+    let boundary_and_recent = UniqueCleanTransactions
+        | where SenderAccount == SenderId and PaymentCurrency == wanted_currency
+        | where EventTime >= history_start and EventTime < AsOf
+        | extend IsBoundary = EventTime < first_whole_day or EventTime >= utc_day_now
+        | where IsBoundary or EventTime >= AsOf - 1h
+        | summarize Paid = sumif(AmountPaid, IsBoundary), N = countif(IsBoundary),
+                    Recent = countif(EventTime >= AsOf - 1h and wanted_currency == "USD" and AmountPaid >= 9000 and AmountPaid < 10000);
+    let recent_total = toscalar(UniqueCleanTransactions
+        | where SenderAccount == SenderId
+        | where EventTime > AsOf - 60s and EventTime < AsOf
+        | count);
+    union whole_days, boundary_and_recent
+    | summarize Paid = sum(Paid), HistoryCount = sum(N), RecentNearLimitCount = sum(Recent)
+    | project AverageAmount = iff(HistoryCount > 0, Paid / toreal(HistoryCount), real(null)),
+              HistoryCount, RecentNearLimitCount, RecentTransferCount = recent_total
+}

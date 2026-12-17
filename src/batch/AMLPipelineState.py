@@ -13,6 +13,7 @@ def merge_dicts(left: dict, right: dict) -> dict:
 class AMLPipelineState(TypedDict):
     # Input: path to the final feature-engineered parquet dataset
     final_parquet_path: str
+    history_parquet_path: str
 
     # Final dataset used by all models
     final_df: pd.DataFrame

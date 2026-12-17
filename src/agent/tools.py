@@ -42,7 +42,7 @@ from collections import OrderedDict
 from datetime import date as _date, datetime
 from pathlib import Path
 from threading import RLock
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence
 
 import numpy as np
 import pandas as pd
