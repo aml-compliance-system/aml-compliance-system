@@ -169,7 +169,7 @@ Treat inputs, cached history, case evidence, and SAR drafts as sensitive. Keep l
 | [Cleaning_and_EDA/](Cleaning_and_EDA/), [feature_engineering/](feature_engineering/) | Data cleaning and feature engineering notebooks |
 | [docs/fabric/](docs/fabric/), [docs/screenshots/](docs/screenshots/) | Fabric setup, verification, notebook, and screenshots |
 
-## Tests and evaluation
+## Tests
 
 Run the backend and frontend checks from the repository root. Install `pytest` and `httpx` for the backend tests.
 
@@ -179,7 +179,37 @@ python -m pytest tests -q
 node tests/js/ui.test.mjs
 ```
 
-The backend suite includes fast screening, batch graph patterns, Fabric conversion and decision writing, investigator workflow, and saved-run checks. Saved-run tests depend on local data and outputs. To assess review capacity from labeled batch evaluation output, use [the capacity evaluator](src/batch/evaluate_capacity.py) with `--eval-parquet`. Evaluate payment screening per payment and batch triage per account/day on separate time windows from training.
+The backend suite includes fast screening, batch graph patterns, Fabric conversion and decision writing, investigator workflow, and saved-run checks. Saved-run tests depend on local data and outputs.
+
+## Evaluation results
+
+The original README reported these results for `prod_sample_oct23_25.parquet`, covering 23–25 October 2022. The evaluation included 2,761,250 transactions with 4,833 labeled suspicious and 789,075 account/days with 4,184 labeled suspicious. The meta-learner was trained on an earlier, non-overlapping window. These historical figures describe the earlier batch pipeline and its component models. The Fabric integration and current screening lanes need a fresh evaluation.
+
+### Individual models per transaction
+
+The original evaluation selected the thresholds by sweeping scores on this same sample. Precision, recall, and F1 refer to the suspicious class. TP, FP, FN, and TN stand for true positives, false positives, false negatives, and true negatives.
+
+| Model | Threshold | Precision | Recall | F1 | TP | FP | FN | TN |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| XGBoost | ≥ 0.50 | 0.1234 | 0.0368 | 0.0567 | 178 | 1,264 | 4,655 | 2,755,153 |
+| Autoencoder (anomaly) | ≥ 0.98 | 0.0093 | 0.1202 | 0.0173 | 581 | 61,674 | 4,252 | 2,694,743 |
+| Behavioral risk | ≥ 0.40 | 0.0509 | 0.1386 | 0.0744 | 670 | 12,503 | 4,163 | 2,743,914 |
+
+### Final Risk Agent per account/day
+
+The historical high-recall setting flagged 26,994 account/days for review and recovered 3,145 of the 4,184 labeled suspicious account/days.
+
+| Metric | Value |
+| --- | --- |
+| Precision | 0.1165 (11.7%) |
+| Recall | 0.7517 (75.2%) |
+| F1 | 0.2017 |
+| True positives | 3,145 |
+| False positives | 23,849 |
+| False negatives | 1,039 |
+| True negatives | 761,042 |
+
+When re-evaluating, keep transaction-level and account/day results separate because they count different units. Use a separate time window to measure performance after choosing thresholds. To assess daily review capacity from labeled batch output, run [the capacity evaluator](src/batch/evaluate_capacity.py) with `--eval-parquet`.
 
 ## License
 
