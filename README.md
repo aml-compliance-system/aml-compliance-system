@@ -64,9 +64,9 @@ Run folders are under `outputs/FINDETECT_Pipeline_Output/` by default. Each fini
 
 ## Microsoft Fabric
 
-The Fabric path sends replay events through Eventstream into Eventhouse. The Kusto Query Language (KQL) setup normalizes the raw payload into `CleanTransactions`, deduplicates it by `EventId`, and builds the sender baseline used by the fast API. The decision writer polls for unscored payments, calls the fast API, and publishes the results to `RealtimeDecisions`. The Gold notebook joins those decisions to Silver payments by `EventId`.
+The Fabric path sends replay events through Eventstream into Eventhouse. A Kusto Query Language (KQL) update policy normalizes `RawTransactions` into `CleanTransactions`. The `UniqueCleanTransactions` materialized view deduplicates payments by `EventId` for the sender baseline and dashboard. The local decision writer and the Fabric scoring notebooks publish decisions to `RealtimeDecisions`. The Gold analysis joins those decisions to Silver payments by `EventId`.
 
-### Replay and score payments
+### Replay payments and score with the local API
 
 Before you begin, you need access to a Fabric workspace with Eventstream and Eventhouse, permission to create the KQL objects and ingest decision rows, and an Azure CLI session with access to the KQL database.
 
@@ -94,6 +94,21 @@ Before you begin, you need access to a Fabric workspace with Eventstream and Eve
    python -m src.realtime.decision_writer --date 2022-10-23 --limit 100
    ```
 
+### Schedule scoring in Fabric
+
+Use the [Scheduled Eventhouse Scoring notebook](docs/fabric/FINDETECT%20Scheduled%20Eventhouse%20Scoring.ipynb) to read newly ingested `CleanTransactions` directly from Eventhouse, score them with the XGBoost bundle and sender-history features, and append decisions to `RealtimeDecisions`. Each run saves its ingestion cursor in a writable Lakehouse and exits. Decisions become available after the next scheduled run and KQL ingestion.
+
+1. Import the notebook into Fabric. Set `KUSTO_QUERY_URI` to the Eventhouse Query URI, `BUNDLE_PATH` to the model ZIP in OneLake, and `STATE_FILES_ABFSS` to the writable Lakehouse's `Files` URI. Attach a published Fabric Environment with the notebook's pinned packages for scheduled runs.
+2. Run `.show table CleanTransactions policy ingestiontime` in a KQL queryset and confirm the policy is enabled. The first run in each mode saves the current cursor. Use the backfill below for transactions already present when the first live run starts.
+3. Create a Data Factory pipeline with a **Notebook** activity, select **FINDETECT Scheduled Eventhouse Scoring**, and choose a **Workspace identity** connection. Give that identity access to read the two KQL tables and the model ZIP, ingest into `RealtimeDecisions`, and write the checkpoint. For a missing token, check the identity's workspace role and the **Service principals can call Fabric public APIs** tenant setting. [Microsoft Learn notebook activity setup](https://learn.microsoft.com/fabric/data-factory/notebook-activity)
+4. With `PREVIEW_ONLY = True`, run once to initialize the preview cursor. Ingest a fresh test payment, then run again and check the scoring counts. Switch to `PREVIEW_ONLY = False`, run once to initialize the live cursor, and verify a fresh transaction reaches `RealtimeDecisions` on the next run. Enable **Schedule** once that works. Keep one live writer for this input and reuse the same live checkpoint.
+
+For a live input that already emits clean events, the [Realtime Scoring notebook](docs/fabric/FINDETECT%20Realtime%20Scoring.ipynb) reads a Fabric Eventstream with Spark Structured Streaming. Its input must match the `CleanTransactions` schema. It uses a separate Spark checkpoint and Lakehouse history buffer.
+
+### Backfill pending transactions
+
+Use [Backfill to RealtimeDecisions](docs/fabric/FINDETECT%20Backfill%20to%20RealtimeDecisions.ipynb) for clean rows that already exist and have no completed decision. Set the UTC `START_DATE` and `END_DATE_EXCLUSIVE`, then run with `PREVIEW_ONLY = True` to sample pending rows. Set it to `False` to write the results. The backfill skips completed decisions by `EventId` and reports invalid payments separately. Run it separately from live scoring for the same rows.
+
 ### Run a batch from Silver
 
 Export `CleanTransactions` as Parquet, CSV, or JSON. The converter accepts a file, directory, or glob. It deduplicates payments by `EventId` and expands the numerical features from `FeaturesJson`.
@@ -102,6 +117,10 @@ Export `CleanTransactions` as Parquet, CSV, or JSON. The converter accepts a fil
 python -m src.batch.silver_input --input data/processed/CleanTransactions.parquet --date 2022-10-23
 python -m src.batch.runner --date 2022-10-23 --input data/processed/silver_batch_2022-10-23.parquet
 ```
+
+### Monitor decisions in Real-Time Dashboard
+
+Follow the [Decision Monitor guide](docs/fabric/decision-monitor.md) to build a Real-Time Dashboard page with `STOP` / `FLAG` / `CONTINUE` counts and trend, a recent STOP/FLAG review table, and a drillthrough to payment evidence joined from `UniqueCleanTransactions`. The guide also links the STOP alert to the dashboard so an alert lands on the evidence.
 
 ### Review Gold analysis
 
@@ -129,11 +148,11 @@ Use **SAR Reports** to generate a draft from case evidence, edit the narrative, 
 
 ### Microsoft Fabric
 
-![Fabric workspace folders for the data tiers](docs/screenshots/Folders.png)
-
 ![Eventstream flow for replayed transactions](docs/screenshots/eventstreem.png)
 
 ![KQL database with the transaction screening objects](docs/screenshots/KQL%20database.png)
+
+![FINDETECT Decision Monitor showing screening outcomes, trends, and recent decisions](docs/screenshots/dashbord.png)
 
 ![Fabric schedule settings for the Gold analysis notebook](docs/screenshots/Schedueing%20notebook%20for%20gold%20tier%20%28user%20level%29.png)
 
@@ -167,7 +186,7 @@ Treat inputs, cached history, case evidence, and SAR drafts as sensitive. Keep l
 | [main.py](main.py), [src/api/](src/api/), [src/services/](src/services/) | Investigator API, saved-run evidence, case workflow, and exports |
 | [frontend/](frontend/) | Investigator workspace served at `/ui/` |
 | [Cleaning_and_EDA/](Cleaning_and_EDA/), [feature_engineering/](feature_engineering/) | Data cleaning and feature engineering notebooks |
-| [docs/fabric/](docs/fabric/), [docs/screenshots/](docs/screenshots/) | Fabric setup, verification, notebook, and screenshots |
+| [docs/fabric/](docs/fabric/), [docs/screenshots/](docs/screenshots/) | Fabric setup, verification queries, scoring and Gold notebooks, dashboard guide, and screenshots |
 
 ## Tests
 
