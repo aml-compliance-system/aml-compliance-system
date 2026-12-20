@@ -150,11 +150,17 @@ Use **SAR Reports** to generate a draft from case evidence, edit the narrative, 
 
 ![Graph Explorer with a selected account and its transaction neighbors](docs/screenshots/graph.jpg)
 
-| Screen | What it shows |
-| --- | --- |
-| [AI Assistant](docs/screenshots/assistant.jpg) | The selected case and a prompt for asking about the risk score, transaction evidence, or network exposure using the available evidence tools. |
-| [SAR draft and review](docs/screenshots/sar.jpg) | A versioned report with its review status, missing information, editable narrative, approval control, and PDF and DOCX export options. |
-| [Workspace settings](docs/screenshots/syt.jpeg) | API connection settings, service and model status, and controls for starting a batch from a local Parquet file. |
+**AI Assistant** — The selected case and a prompt for asking about the risk score, transaction evidence, or network exposure using the available evidence tools.
+
+![Case-aware AI Assistant with a selected case and evidence prompt](docs/screenshots/assistant.jpg)
+
+**SAR draft and review** — A versioned report with its review status, missing information, editable narrative, approval control, and PDF and DOCX export options.
+
+![SAR draft workspace with review status, narrative, approval, and export controls](docs/screenshots/sar.jpg)
+
+**Workspace settings** — API connection settings, service and model status, and controls for starting a batch from a local Parquet file.
+
+![Workspace settings showing the API connection, model status, and batch controls](docs/screenshots/syt.jpeg)
 
 ### Microsoft Fabric
 
@@ -167,6 +173,10 @@ Use **SAR Reports** to generate a draft from case evidence, edit the narrative, 
 ![KQL database explorer with transaction tables and materialized views](docs/screenshots/KQL%20database.png)
 
 **Decision Monitor** — Outcome cards, a cumulative trend, a decision-volume heatmap, and a recent-decision table show how the fast lane is screening payments. Use `DecisionTime` to check when decisions were produced and `EventTime` to locate the original replayed transaction. [Build the Decision Monitor](docs/fabric/decision-monitor.md)
+
+![Decision Monitor showing outcome totals, trends, and decision volume with transaction details hidden](docs/screenshots/dashboard-redacted.png)
+
+The dashboard image hides the transaction-level table.
 
 **Gold analysis schedule** — The Gold notebook's schedule pane shows the recurrence, time zone, run window, and failure-notification settings. The Gold notebook refreshes analytical snapshots. The scheduled Eventhouse scoring notebook handles new payment decisions.
 
