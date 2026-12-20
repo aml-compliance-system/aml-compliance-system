@@ -152,6 +152,8 @@ Use **SAR Reports** to generate a draft from case evidence, edit the narrative, 
 
 ![KQL database with the transaction screening objects](docs/screenshots/KQL%20database.png)
 
+![FINDETECT Decision Monitor showing screening outcomes, trends, and recent decisions](docs/screenshots/dashbord.png)
+
 ![Fabric schedule settings for the Gold analysis notebook](docs/screenshots/Schedueing%20notebook%20for%20gold%20tier%20%28user%20level%29.png)
 
 ## Configuration
