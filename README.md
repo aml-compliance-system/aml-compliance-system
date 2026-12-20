@@ -138,21 +138,39 @@ Use **SAR Reports** to generate a draft from case evidence, edit the narrative, 
 
 ### Investigator workspace
 
-![Case queue with account/day risk scores, tiers, and filters](docs/screenshots/case.jpg)
+**Case queue** — Triage account/day alerts from the latest completed batch. Search by account or case ID, filter by status, risk tier, date, or score, then open a case to review its evidence.
 
-![Case overview showing score composition and transaction activity](docs/screenshots/case-overview.jpg)
+![FINDETECT case queue with filters and risk-ranked alerts](docs/screenshots/case.jpg)
 
-![Graph explorer for account connections and transaction paths](docs/screenshots/graph.jpg)
+**Case overview** — Review the final score, base model risk, graph penalty, and transaction count. Use the Transactions, Notes & findings, and Timeline tabs to inspect and record the case evidence.
 
-[Assistant and evidence tool trace](docs/screenshots/assistant.jpg) · [SAR draft and review](docs/screenshots/sar.jpg) · [Workspace settings](docs/screenshots/syt.jpeg)
+![Case overview with risk score composition and investigation tabs](docs/screenshots/case-overview.jpg)
+
+**Graph Explorer** — Inspect account-to-account transaction links. Filter by date and hop count, expand an account's neighbors, or trace a path between two selected accounts.
+
+![Graph Explorer with a selected account and its transaction neighbors](docs/screenshots/graph.jpg)
+
+| Screen | What it shows |
+| --- | --- |
+| [AI Assistant](docs/screenshots/assistant.jpg) | The selected case and a prompt for asking about the risk score, transaction evidence, or network exposure using the available evidence tools. |
+| [SAR draft and review](docs/screenshots/sar.jpg) | A versioned report with its review status, missing information, editable narrative, approval control, and PDF and DOCX export options. |
+| [Workspace settings](docs/screenshots/syt.jpeg) | API connection settings, service and model status, and controls for starting a batch from a local Parquet file. |
 
 ### Microsoft Fabric
 
-![Eventstream flow for replayed transactions](docs/screenshots/eventstreem.png)
+**Eventstream routing** — The replay source passes events through the stream to Eventhouse. Use this view to check that the source is connected to the expected destination.
 
-![KQL database with the transaction screening objects](docs/screenshots/KQL%20database.png)
+![Fabric Eventstream routing the payment replay source to Eventhouse](docs/screenshots/eventstreem.png)
 
-![Fabric schedule settings for the Gold analysis notebook](docs/screenshots/Schedueing%20notebook%20for%20gold%20tier%20%28user%20level%29.png)
+**Eventhouse database** — The database explorer shows the raw payload table, cleaned transaction table, decision table, and materialized views. Use `UniqueCleanTransactions` to look up a payment by `EventId` and `AccountBaseline30d` to inspect the sender baseline.
+
+![KQL database explorer with transaction tables and materialized views](docs/screenshots/KQL%20database.png)
+
+**Decision Monitor** — Outcome cards, a cumulative trend, a decision-volume heatmap, and a recent-decision table show how the fast lane is screening payments. Use `DecisionTime` to check when decisions were produced and `EventTime` to locate the original replayed transaction. [Build the Decision Monitor](docs/fabric/decision-monitor.md)
+
+**Gold analysis schedule** — The Gold notebook's schedule pane shows the recurrence, time zone, run window, and failure-notification settings. The Gold notebook refreshes analytical snapshots. The scheduled Eventhouse scoring notebook handles new payment decisions.
+
+![Schedule settings for the Gold analysis notebook in Fabric](docs/screenshots/Schedueing%20notebook%20for%20gold%20tier%20%28user%20level%29.png)
 
 ## Configuration
 
