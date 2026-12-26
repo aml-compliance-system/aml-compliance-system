@@ -64,6 +64,8 @@ Run folders are under `outputs/FINDETECT_Pipeline_Output/` by default. Each fini
 
 ## Microsoft Fabric
 
+![FINDETECT data engineering workflow](docs/screenshots/work-flow.png)
+
 The Fabric path sends replay events through Eventstream into Eventhouse. A Kusto Query Language (KQL) update policy normalizes `RawTransactions` into `CleanTransactions`. The `UniqueCleanTransactions` materialized view deduplicates payments by `EventId` for the sender baseline and dashboard. The local decision writer and the Fabric scoring notebooks publish decisions to `RealtimeDecisions`. The Gold analysis joins those decisions to Silver payments by `EventId`.
 
 ### Replay payments and score with the local API
@@ -163,6 +165,8 @@ Use **SAR Reports** to generate a draft from case evidence, edit the narrative, 
 ![Workspace settings showing the API connection, model status, and batch controls](docs/screenshots/syt.jpeg)
 
 ### Microsoft Fabric
+
+![FINDETECT data engineering workflow](docs/screenshots/work-flow.png)
 
 **Eventstream routing** — The replay source passes events through the stream to Eventhouse. Use this view to check that the source is connected to the expected destination.
 
